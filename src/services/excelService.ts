@@ -1,11 +1,45 @@
-import { StudentAttendanceRecord, TeacherAttendanceRecord, Student, Teacher, Staff } from '../types';
+import { StudentAttendanceRecord, TeacherAttendanceRecord, Student, Teacher, Staff, HalaqohAssessment } from '../types';
+import {
+  ReportSignatureContext,
+  getSchoolHeaderMeta,
+  resolvePrincipalName,
+  resolveStudentAttendanceSigner,
+  resolvePersonnelAttendanceSigner,
+  resolveMutabaahSigners
+} from '../utils/reportSignatures';
+
+const buildExcelSignatureFooter = (params: {
+  cityDateLabel: string;
+  schoolName: string;
+  principalName: string;
+  rightTitle: string;
+  rightSignerName: string;
+  extraNote?: string;
+}): string => {
+  const { cityDateLabel, schoolName, principalName, rightTitle, rightSignerName, extraNote } = params;
+  return (
+    `\n\nMengetahui;;;;;;${cityDateLabel}\n` +
+    `Kepala Sekolah ${schoolName};;;;;;${rightTitle}\n\n\n` +
+    `( ${principalName} );;;;;;( ${rightSignerName} )\n` +
+    (extraNote ? `\n"${extraNote}"\n` : '')
+  );
+};
 
 export const exportDailyAttendanceExcel = (
   date: string,
   className: string,
   records: StudentAttendanceRecord[],
-  students: Student[]
+  students: Student[],
+  signatureCtx?: ReportSignatureContext
 ) => {
+  const headerMeta = getSchoolHeaderMeta(signatureCtx?.schoolProfile);
+  const principalName = resolvePrincipalName(signatureCtx);
+  const { signerName, signerTitle, halaqohMentorSummary } = resolveStudentAttendanceSigner(
+    signatureCtx,
+    className,
+    students
+  );
+
   const headers = [
     'No',
     'ID Siswa',
@@ -36,11 +70,21 @@ export const exportDailyAttendanceExcel = (
     ];
   });
 
+  const footer = buildExcelSignatureFooter({
+    cityDateLabel: `${headerMeta.cityLabel}, ${date}`,
+    schoolName: headerMeta.schoolName,
+    principalName,
+    rightTitle: signerTitle,
+    rightSignerName: signerName,
+    extraNote: halaqohMentorSummary
+  });
+
   const csvContent =
     '\uFEFF' + // UTF-8 BOM for Microsoft Excel compatibility
-    `LAPORAN PRESENSI HARIAN TK AL MISHBAH\n` +
-    `Tanggal: ${date} | Kelas: ${className || 'Semua Kelas'}\n\n` +
-    [headers.join(';'), ...rows.map((e) => e.join(';'))].join('\n');
+    `LAPORAN PRESENSI HARIAN ${headerMeta.schoolName.toUpperCase()}\n` +
+    `Tanggal: ${date} | Kelas / Halaqoh: ${signatureCtx?.halaqohName || className || 'Semua Kelas'}\n\n` +
+    [headers.join(';'), ...rows.map((e) => e.join(';'))].join('\n') +
+    footer;
 
   const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
   const url = URL.createObjectURL(blob);
@@ -56,8 +100,17 @@ export const exportMonthlyAttendanceExcel = (
   monthYear: string,
   className: string,
   students: Student[],
-  records: StudentAttendanceRecord[]
+  records: StudentAttendanceRecord[],
+  signatureCtx?: ReportSignatureContext
 ) => {
+  const headerMeta = getSchoolHeaderMeta(signatureCtx?.schoolProfile);
+  const principalName = resolvePrincipalName(signatureCtx);
+  const { signerName, signerTitle, halaqohMentorSummary } = resolveStudentAttendanceSigner(
+    signatureCtx,
+    className,
+    students
+  );
+
   const headers = [
     'No',
     'NIS Santri',
@@ -97,11 +150,21 @@ export const exportMonthlyAttendanceExcel = (
     ];
   });
 
+  const footer = buildExcelSignatureFooter({
+    cityDateLabel: `${headerMeta.cityLabel}, ${new Date().toLocaleDateString('id-ID')}`,
+    schoolName: headerMeta.schoolName,
+    principalName,
+    rightTitle: signerTitle,
+    rightSignerName: signerName,
+    extraNote: halaqohMentorSummary
+  });
+
   const csvContent =
     '\uFEFF' +
-    `REKAPITULASI PRESENSI BULANAN TK AL MISHBAH\n` +
-    `Bulan: ${monthYear} | Kelas: ${className || 'Semua Kelas'}\n\n` +
-    [headers.join(';'), ...rows.map((e) => e.join(';'))].join('\n');
+    `REKAPITULASI PRESENSI BULANAN ${headerMeta.schoolName.toUpperCase()}\n` +
+    `Bulan: ${monthYear} | Kelas / Halaqoh: ${signatureCtx?.halaqohName || className || 'Semua Kelas'}\n\n` +
+    [headers.join(';'), ...rows.map((e) => e.join(';'))].join('\n') +
+    footer;
 
   const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
   const url = URL.createObjectURL(blob);
@@ -118,8 +181,19 @@ export const exportDailyTeacherAttendanceExcel = (
   records: TeacherAttendanceRecord[],
   teachers: Teacher[],
   staffList: Staff[] = [],
-  categoryLabel = 'Guru & Karyawan'
+  categoryLabel = 'Guru & Karyawan',
+  signatureCtx?: ReportSignatureContext
 ) => {
+  const headerMeta = getSchoolHeaderMeta(signatureCtx?.schoolProfile);
+  const principalName = resolvePrincipalName({
+    ...signatureCtx,
+    teachers: signatureCtx?.teachers || teachers
+  });
+  const { signerName: staffSignerName, signerTitle: staffSignerTitle } = resolvePersonnelAttendanceSigner({
+    ...signatureCtx,
+    staff: signatureCtx?.staff?.length ? signatureCtx.staff : staffList
+  });
+
   const headers = [
     'No',
     'Kategori',
@@ -171,11 +245,20 @@ export const exportDailyTeacherAttendanceExcel = (
     ];
   });
 
+  const footer = buildExcelSignatureFooter({
+    cityDateLabel: `${headerMeta.cityLabel}, ${date}`,
+    schoolName: headerMeta.schoolName,
+    principalName,
+    rightTitle: staffSignerTitle,
+    rightSignerName: staffSignerName
+  });
+
   const csvContent =
     '\uFEFF' +
-    `LAPORAN PRESENSI HARIAN ${categoryLabel.toUpperCase()} TK ISLAM AL MISHBAH\n` +
+    `LAPORAN PRESENSI HARIAN ${categoryLabel.toUpperCase()} ${headerMeta.schoolName.toUpperCase()}\n` +
     `Tanggal: ${date} | Total Pegawai: ${personnel.length}\n\n` +
-    [headers.join(';'), ...rows.map((e) => e.join(';'))].join('\n');
+    [headers.join(';'), ...rows.map((e) => e.join(';'))].join('\n') +
+    footer;
 
   const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
   const url = URL.createObjectURL(blob);
@@ -193,8 +276,19 @@ export const exportMonthlyTeacherAttendanceExcel = (
   teachers: Teacher[],
   records: TeacherAttendanceRecord[],
   staffList: Staff[] = [],
-  categoryLabel = 'Guru & Karyawan'
+  categoryLabel = 'Guru & Karyawan',
+  signatureCtx?: ReportSignatureContext
 ) => {
+  const headerMeta = getSchoolHeaderMeta(signatureCtx?.schoolProfile);
+  const principalName = resolvePrincipalName({
+    ...signatureCtx,
+    teachers: signatureCtx?.teachers || teachers
+  });
+  const { signerName: staffSignerName, signerTitle: staffSignerTitle } = resolvePersonnelAttendanceSigner({
+    ...signatureCtx,
+    staff: signatureCtx?.staff?.length ? signatureCtx.staff : staffList
+  });
+
   const headers = [
     'No',
     'Kategori',
@@ -262,17 +356,144 @@ export const exportMonthlyTeacherAttendanceExcel = (
     ];
   });
 
+  const footer = buildExcelSignatureFooter({
+    cityDateLabel: `${headerMeta.cityLabel}, ${new Date().toLocaleDateString('id-ID')}`,
+    schoolName: headerMeta.schoolName,
+    principalName,
+    rightTitle: staffSignerTitle,
+    rightSignerName: staffSignerName
+  });
+
   const csvContent =
     '\uFEFF' +
-    `REKAPITULASI PRESENSI BULANAN ${categoryLabel.toUpperCase()} TK ISLAM AL MISHBAH\n` +
+    `REKAPITULASI PRESENSI BULANAN ${categoryLabel.toUpperCase()} ${headerMeta.schoolName.toUpperCase()}\n` +
     `Periode: ${monthLabel} | Hari Efektif Tercatat: ${activeDatesCount}\n\n` +
-    [headers.join(';'), ...rows.map((e) => e.join(';'))].join('\n');
+    [headers.join(';'), ...rows.map((e) => e.join(';'))].join('\n') +
+    footer;
 
   const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
   const url = URL.createObjectURL(blob);
   const link = document.createElement('a');
   link.setAttribute('href', url);
   link.setAttribute('download', `Rekap_Presensi_${categoryLabel.replace(/[^a-zA-Z0-9]+/g, '_')}_Bulanan_${monthLabel.replace(/\s+/g, '_')}.csv`);
+  document.body.appendChild(link);
+  link.click();
+  document.body.removeChild(link);
+};
+
+export const exportMutabaahExcel = (params: {
+  assessments: HalaqohAssessment[];
+  students: Student[];
+  focusedStudent?: Student;
+  halaqohName?: string;
+  className?: string;
+  signatureCtx?: ReportSignatureContext;
+}) => {
+  const { assessments, students, focusedStudent, halaqohName, className, signatureCtx } = params;
+  const headerMeta = getSchoolHeaderMeta(signatureCtx?.schoolProfile);
+  const signers = resolveMutabaahSigners({
+    student: focusedStudent,
+    className: focusedStudent?.className || className,
+    halaqohName: focusedStudent?.halaqohGroup || halaqohName,
+    schoolProfile: signatureCtx?.schoolProfile,
+    teachers: signatureCtx?.teachers,
+    halaqohGroups: signatureCtx?.halaqohGroups,
+    users: signatureCtx?.users
+  });
+
+  const targetAssessments = focusedStudent
+    ? assessments.filter((a) => a.studentId === focusedStudent.id)
+    : assessments;
+
+  const isIqro = (item: HalaqohAssessment) =>
+    item.category === 'Iqro' || item.type === 'Membaca Iqro' || item.type === 'Tilawati/Iqro';
+
+  const headers = [
+    'No',
+    'Tanggal',
+    'Kategori Mutabaah',
+    'Nomor Induk (NIS)',
+    'Nama Santri',
+    'Kelas / Rombel',
+    'Kelompok Halaqoh',
+    'Guru / Wali Kelas',
+    'Guru Pengampu Halaqoh',
+    'Kepala Sekolah',
+    'Materi (Surah / Jilid & Halaman Iqro)',
+    'Jenis / Keputusan',
+    'Skor 1 (Kelancaran/Huruf)',
+    'Skor 2 (Makhraj/Sambung)',
+    'Skor 3 (Tajwid/Mad)',
+    'Predikat',
+    'Catatan Guru / Pembimbing'
+  ];
+
+  const rows = targetAssessments.map((item, idx) => {
+    const std = students.find((s) => s.id === item.studentId);
+    const rowSigners = resolveMutabaahSigners({
+      student: std,
+      className: item.className,
+      halaqohName: std?.halaqohGroup || halaqohName,
+      schoolProfile: signatureCtx?.schoolProfile,
+      teachers: signatureCtx?.teachers,
+      halaqohGroups: signatureCtx?.halaqohGroups,
+      users: signatureCtx?.users,
+      fallbackTeacherName: item.teacherName
+    });
+    const material = isIqro(item)
+      ? item.iqroJilid && item.iqroPage
+        ? `${item.iqroJilid} - ${item.iqroPage}`
+        : item.surahOrJilid
+      : item.surahOrJilid;
+
+    return [
+      idx + 1,
+      `"${item.date}"`,
+      `"${isIqro(item) ? 'Membaca Iqro' : 'Tahfidz Al-Qur\'an'}"`,
+      `"${std?.id || item.studentId}"`,
+      `"${std?.name || item.studentName}"`,
+      `"${std?.className || item.className}"`,
+      `"${std?.halaqohGroup || signers.halaqohGroupName}"`,
+      `"${rowSigners.classTeacherName}"`,
+      `"${rowSigners.halaqohMentorName}"`,
+      `"${rowSigners.principalName}"`,
+      `"${material.replace(/"/g, '""')}"`,
+      `"${item.type} (${item.passed ? 'Tuntas/Lanjut' : 'Ulang/Murojaah'})"`,
+      item.kelancaranScore,
+      item.makhorijulHurufScore,
+      item.ahkamTajwidScore,
+      `"${item.grade}"`,
+      `"${(item.teacherNote || '-').replace(/"/g, '""')}"`
+    ];
+  });
+
+  const todayLabel = new Date().toLocaleDateString('id-ID');
+  const scopeLabel = focusedStudent
+    ? `${focusedStudent.name} (${focusedStudent.className} - ${focusedStudent.halaqohGroup})`
+    : halaqohName || className || 'Semua Santri & Kelompok Halaqoh';
+
+  const footer =
+    `\n\nMengetahui;;;;;;Guru / Wali Kelas;;;;;;${headerMeta.cityLabel}, ${todayLabel}\n` +
+    `Kepala Sekolah ${headerMeta.schoolName};;;;;;${signers.classTeacherTitle};;;;;;Guru Pengampu Halaqoh (${signers.halaqohShortGroupName})\n\n\n` +
+    `( ${signers.principalName} );;;;;;( ${signers.classTeacherName} );;;;;;( ${signers.halaqohMentorName} )\n` +
+    (signers.allMentorsSummary ? `\n"${signers.allMentorsSummary}"\n` : '');
+
+  const csvContent =
+    '\uFEFF' +
+    `LAPORAN MUTABAAH TAHFIDZ & MEMBACA IQRO ${headerMeta.schoolName.toUpperCase()}\n` +
+    `Cakupan: ${scopeLabel} | Kepala Sekolah: ${signers.principalName} | Guru Kelas: ${signers.classTeacherName} | Pengampu Halaqoh: ${signers.halaqohMentorName}\n\n` +
+    [headers.join(';'), ...rows.map((e) => e.join(';'))].join('\n') +
+    footer;
+
+  const safeSlug = focusedStudent
+    ? focusedStudent.name.replace(/\s+/g, '_')
+    : (halaqohName || className || 'Semua_Santri').replace(/[^a-zA-Z0-9]+/g, '_');
+
+  const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.setAttribute('href', url);
+  link.setAttribute('download', `Laporan_Mutabaah_${safeSlug}_${new Date().toISOString().split('T')[0]}.csv`);
   document.body.appendChild(link);
   link.click();
   document.body.removeChild(link);

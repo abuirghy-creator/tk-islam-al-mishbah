@@ -65,21 +65,21 @@ export const Dashboard: React.FC<DashboardProps> = ({ onNavigateTab, onOpenShare
     return (
       <div className="space-y-6">
         {/* Parent Welcome Hero Banner */}
-        <div className="relative overflow-hidden rounded-3xl bg-gradient-to-br from-emerald-900 via-emerald-800 to-teal-950 p-6 sm:p-8 text-white shadow-xl border border-emerald-700/50">
+        <div className="relative overflow-hidden rounded-3xl bg-gradient-to-br from-emerald-600 via-emerald-600 to-teal-600 p-6 sm:p-8 text-white shadow-lg border border-emerald-400/50">
           <div className="relative z-10 flex flex-col md:flex-row justify-between items-start md:items-center gap-6">
             <div className="flex items-start sm:items-center gap-4">
               <img
                 src={myStudent?.photoUrl || schoolProfile.logoUrl || SCHOOL_ASSETS.logo}
                 alt={myStudent?.name || 'Santri'}
-                className="w-16 h-16 sm:w-20 sm:h-20 rounded-full border-3 border-amber-400 bg-white p-0.5 object-cover shadow-lg shrink-0"
+                className="w-16 h-16 sm:w-20 sm:h-20 rounded-full border-3 border-amber-300 bg-white p-0.5 object-cover shadow-lg shrink-0"
               />
               <div>
                 <div className="flex flex-wrap items-center gap-2 mb-1">
-                  <span className="px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-amber-400 text-emerald-950">
+                  <span className="px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-amber-300 text-emerald-950">
                     Portal Wali Murid (Hanya Lihat)
                   </span>
                   {myStudent && (
-                    <span className="text-xs text-emerald-200 font-semibold">
+                    <span className="text-xs text-emerald-50 font-semibold">
                       Ananda: {myStudent.name} • {myStudent.className}
                     </span>
                   )}
@@ -87,7 +87,7 @@ export const Dashboard: React.FC<DashboardProps> = ({ onNavigateTab, onOpenShare
                 <h2 className="text-xl sm:text-3xl font-extrabold tracking-tight font-sans">
                   Ahlan wa Sahlan, {currentUser.name}!
                 </h2>
-                <p className="text-xs sm:text-sm text-emerald-100 max-w-xl mt-1">
+                <p className="text-xs sm:text-sm text-emerald-50 max-w-xl mt-1">
                   Pantau dokumentasi kegiatan sekolah, laporan kehadiran ananda, serta buku mutabaah Tahfidz &amp; membaca Iqro secara langsung.
                 </p>
               </div>
@@ -97,22 +97,22 @@ export const Dashboard: React.FC<DashboardProps> = ({ onNavigateTab, onOpenShare
               <button
                 type="button"
                 onClick={() => onNavigateTab('reports')}
-                className="px-4 py-2.5 bg-amber-400 hover:bg-amber-300 text-slate-950 font-bold text-xs rounded-xl shadow-md transition-all flex items-center gap-1.5 cursor-pointer"
+                className="px-4 py-2.5 bg-amber-300 hover:bg-amber-200 text-slate-950 font-bold text-xs rounded-xl shadow-md transition-all flex items-center gap-1.5 cursor-pointer"
               >
                 <FileText className="w-4 h-4" /> Laporan Absensi Anak
               </button>
               <button
                 type="button"
                 onClick={() => onNavigateTab('halaqoh')}
-                className="px-4 py-2.5 bg-emerald-700 hover:bg-emerald-600 text-white font-bold text-xs rounded-xl shadow-md border border-emerald-500 transition-all flex items-center gap-1.5 cursor-pointer"
+                className="px-4 py-2.5 bg-white/20 hover:bg-white/30 text-white font-bold text-xs rounded-xl shadow-md border border-white/40 transition-all flex items-center gap-1.5 cursor-pointer"
               >
                 <BookOpen className="w-4 h-4" /> Buku Mutabaah
               </button>
             </div>
           </div>
 
-          <div className="absolute -top-24 -right-24 w-96 h-96 bg-emerald-500/10 rounded-full blur-3xl pointer-events-none" />
-          <div className="absolute -bottom-24 -left-24 w-96 h-96 bg-amber-500/10 rounded-full blur-3xl pointer-events-none" />
+          <div className="absolute -top-24 -right-24 w-96 h-96 bg-white/15 rounded-full blur-3xl pointer-events-none" />
+          <div className="absolute -bottom-24 -left-24 w-96 h-96 bg-amber-300/15 rounded-full blur-3xl pointer-events-none" />
         </div>
 
         {/* Parent Summary Metric Cards */}
@@ -254,27 +254,27 @@ export const Dashboard: React.FC<DashboardProps> = ({ onNavigateTab, onOpenShare
   return (
     <div className="space-y-6">
       {/* Welcome Hero Banner */}
-      <div className="relative overflow-hidden rounded-3xl bg-gradient-to-br from-emerald-900 via-emerald-800 to-teal-950 p-6 sm:p-8 text-white shadow-xl border border-emerald-700/50">
+      <div className="relative overflow-hidden rounded-3xl bg-gradient-to-br from-emerald-600 via-emerald-600 to-teal-600 p-6 sm:p-8 text-white shadow-lg border border-emerald-400/50">
         <div className="relative z-10 flex flex-col md:flex-row justify-between items-start md:items-center gap-6">
           <div className="flex items-start sm:items-center gap-4">
             <img
               src={schoolProfile.logoUrl || SCHOOL_ASSETS.logo}
               alt="Logo"
-              className="w-16 h-16 sm:w-20 sm:h-20 rounded-full border-3 border-amber-400 bg-white p-0.5 object-cover shadow-lg shrink-0"
+              className="w-16 h-16 sm:w-20 sm:h-20 rounded-full border-3 border-amber-300 bg-white p-0.5 object-cover shadow-lg shrink-0"
             />
             <div>
               <div className="flex items-center gap-2 mb-1">
-                <span className="px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-amber-400 text-emerald-950">
+                <span className="px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-amber-300 text-emerald-950">
                   {canEditSchoolData ? 'Akses Penuh Pemilik Akun' : 'Portal Pengisian Guru & Staf'}
                 </span>
-                <span className="text-xs text-emerald-200 hidden sm:inline">
+                <span className="text-xs text-emerald-50 hidden sm:inline">
                   {schoolProfile.npsn}
                 </span>
               </div>
               <h2 className="text-xl sm:text-3xl font-extrabold tracking-tight font-sans">
                 Ahlan wa Sahlan, {currentUser.name}!
               </h2>
-              <p className="text-xs sm:text-sm text-emerald-100 max-w-xl mt-1">
+              <p className="text-xs sm:text-sm text-emerald-50 max-w-xl mt-1">
                 {canEditSchoolData
                   ? "Selamat datang di pusat kendali manajemen presensi, data sekolah & pembelajaran Al-Qur'an TK Islam Al Mishbah."
                   : 'Anda dapat mengisi presensi selfie guru/karyawan, absensi barcode & manual siswa, serta buku mutabaah halaqoh secara real-time.'}
@@ -285,13 +285,13 @@ export const Dashboard: React.FC<DashboardProps> = ({ onNavigateTab, onOpenShare
           <div className="flex flex-wrap items-center gap-2">
             <button
               onClick={() => onNavigateTab('teacher-att')}
-              className="px-4 py-2.5 bg-amber-400 hover:bg-amber-300 text-slate-950 font-bold text-xs rounded-xl shadow-md transition-all flex items-center gap-1.5 cursor-pointer"
+              className="px-4 py-2.5 bg-amber-300 hover:bg-amber-200 text-slate-950 font-bold text-xs rounded-xl shadow-md transition-all flex items-center gap-1.5 cursor-pointer"
             >
               <Camera className="w-4 h-4" /> Presensi Selfie
             </button>
             <button
               onClick={() => onNavigateTab('student-att')}
-              className="px-4 py-2.5 bg-emerald-700 hover:bg-emerald-600 text-white font-bold text-xs rounded-xl shadow-md border border-emerald-500 transition-all flex items-center gap-1.5 cursor-pointer"
+              className="px-4 py-2.5 bg-white/20 hover:bg-white/30 text-white font-bold text-xs rounded-xl shadow-md border border-white/40 transition-all flex items-center gap-1.5 cursor-pointer"
             >
               <ScanLine className="w-4 h-4" /> Scan Barcode Siswa
             </button>
@@ -299,17 +299,17 @@ export const Dashboard: React.FC<DashboardProps> = ({ onNavigateTab, onOpenShare
               <button
                 type="button"
                 onClick={onOpenShareModal}
-                className="px-4 py-2.5 bg-white/15 hover:bg-white/25 text-white font-bold text-xs rounded-xl shadow-md border border-white/30 transition-all flex items-center gap-1.5 cursor-pointer"
+                className="px-4 py-2.5 bg-white/15 hover:bg-white/25 text-white font-bold text-xs rounded-xl shadow-md border border-white/35 transition-all flex items-center gap-1.5 cursor-pointer"
               >
-                <Share2 className="w-4 h-4 text-amber-300" /> Bagikan Link Portal
+                <Share2 className="w-4 h-4 text-amber-200" /> Bagikan Link Portal
               </button>
             )}
           </div>
         </div>
 
         {/* Decorative background glow */}
-        <div className="absolute -top-24 -right-24 w-96 h-96 bg-emerald-500/10 rounded-full blur-3xl pointer-events-none" />
-        <div className="absolute -bottom-24 -left-24 w-96 h-96 bg-amber-500/10 rounded-full blur-3xl pointer-events-none" />
+        <div className="absolute -top-24 -right-24 w-96 h-96 bg-white/15 rounded-full blur-3xl pointer-events-none" />
+        <div className="absolute -bottom-24 -left-24 w-96 h-96 bg-amber-300/15 rounded-full blur-3xl pointer-events-none" />
       </div>
 
       {/* Primary Key Metric Cards */}
@@ -485,6 +485,13 @@ export const Dashboard: React.FC<DashboardProps> = ({ onNavigateTab, onOpenShare
               subtitle: canEditSchoolData ? 'Edit Logo & Motto' : 'Hanya Lihat',
               icon: School,
               color: 'text-emerald-800 bg-emerald-100'
+            },
+            {
+              tab: 'student-cards',
+              title: 'Cetak Kartu Siswa',
+              subtitle: 'PDF Per Anak (Portrait/Landscape)',
+              icon: CreditCard,
+              color: 'text-emerald-700 bg-emerald-50'
             },
             {
               tab: 'master-data',

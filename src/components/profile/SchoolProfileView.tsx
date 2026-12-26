@@ -272,20 +272,20 @@ export const SchoolProfileView: React.FC<SchoolProfileViewProps> = ({ onOpenPubl
   return (
     <div className="space-y-6">
       {/* Top Banner */}
-      <div className="bg-gradient-to-r from-emerald-900 via-teal-900 to-emerald-800 rounded-3xl p-6 text-white shadow-lg flex flex-col md:flex-row justify-between items-start md:items-center gap-4">
+      <div className="bg-gradient-to-r from-emerald-600 via-emerald-600 to-teal-600 rounded-3xl p-6 text-white shadow-lg border border-emerald-400/40 flex flex-col md:flex-row justify-between items-start md:items-center gap-4">
         <div>
           <div className="flex items-center gap-2 mb-1">
-            <span className="p-1.5 bg-emerald-700/80 rounded-lg text-amber-300">
+            <span className="p-1.5 bg-white/15 rounded-lg text-amber-200">
               <School className="w-5 h-5" />
             </span>
-            <span className="text-xs uppercase font-bold tracking-wider text-amber-300">
+            <span className="text-xs uppercase font-bold tracking-wider text-amber-200">
               Pengaturan Lembaga & Kepemilikan
             </span>
           </div>
           <h2 className="text-xl sm:text-2xl font-extrabold">
             Profil Sekolah & Pengalihan Pemilik Akun
           </h2>
-          <p className="text-xs sm:text-sm text-emerald-100 max-w-xl mt-1">
+          <p className="text-xs sm:text-sm text-emerald-50 max-w-xl mt-1">
             Sesuaikan logo resmi, motto pendidikan, legalitas, koordinat GPS presensi, serta kelola atau alihkan kepemilikan akun lembaga ke Pemilik Baru.
           </p>
         </div>
@@ -428,7 +428,7 @@ export const SchoolProfileView: React.FC<SchoolProfileViewProps> = ({ onOpenPubl
           {/* Left Column: Live School Identity Preview Card */}
           <div className="lg:col-span-4 space-y-6">
             <div className="bg-white rounded-3xl p-6 shadow-xs border border-slate-200 text-center flex flex-col items-center relative overflow-hidden">
-              <div className="w-full h-24 bg-gradient-to-r from-emerald-800 to-teal-800 absolute top-0 left-0" />
+              <div className="w-full h-24 bg-gradient-to-r from-emerald-500 to-teal-500 absolute top-0 left-0" />
 
               {/* Logo with live ring */}
               <div className="relative mt-8 mb-3">

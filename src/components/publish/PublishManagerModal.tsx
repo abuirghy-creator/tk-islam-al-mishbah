@@ -50,9 +50,11 @@ export const PublishManagerModal: React.FC<PublishManagerModalProps> = ({
     lastAutoSavedAt,
     lastActionLabel,
     realtimeConnected,
+    isActivatingRealtime,
     connectedClientsCount,
     lastSyncedEvent,
     databaseSyncInfo,
+    activateRealtimePortal,
     publishUpdates,
     saveDraftToServer,
     pullLatestPublished,
@@ -216,7 +218,7 @@ export const PublishManagerModal: React.FC<PublishManagerModalProps> = ({
     <div className="fixed inset-0 z-50 overflow-y-auto bg-black/60 backdrop-blur-xs flex items-center justify-center p-4">
       <div className="bg-white rounded-3xl max-w-2xl w-full shadow-2xl border border-slate-200 overflow-hidden my-6 animate-in zoom-in-95 duration-150">
         {/* Header */}
-        <div className="p-5 sm:p-6 bg-gradient-to-r from-emerald-900 via-emerald-800 to-teal-800 text-white flex items-center justify-between gap-3">
+        <div className="p-5 sm:p-6 bg-gradient-to-r from-emerald-600 via-emerald-600 to-teal-600 text-white flex items-center justify-between gap-3">
           <div className="flex items-center gap-3">
             <div className="p-2.5 bg-amber-400/20 border border-amber-300/40 rounded-2xl text-amber-300">
               <Rocket className="w-6 h-6" />
@@ -470,6 +472,35 @@ export const PublishManagerModal: React.FC<PublishManagerModalProps> = ({
                   ? `Terakhir: ${formatTimestamp(publishMeta.lastPublishedAt)} oleh ${publishMeta.publishedBy || 'Admin'}`
                   : 'Setiap input presensi, halaqoh & data lain akan langsung tersinkron otomatis ke semua portal.'}
               </div>
+              <button
+                type="button"
+                onClick={async () => {
+                  const res = await activateRealtimePortal();
+                  setFeedback({
+                    type: res.success ? 'success' : 'error',
+                    text: res.message
+                  });
+                }}
+                disabled={isActivatingRealtime}
+                className={`mt-2.5 w-full py-2 px-3 rounded-xl text-[11px] font-extrabold flex items-center justify-center gap-1.5 transition-colors cursor-pointer disabled:opacity-60 ${
+                  realtimeConnected
+                    ? 'bg-emerald-600 hover:bg-emerald-700 text-white'
+                    : 'bg-amber-400 hover:bg-amber-300 text-emerald-950'
+                }`}
+              >
+                {isActivatingRealtime ? (
+                  <RefreshCw className="w-3.5 h-3.5 animate-spin" />
+                ) : (
+                  <Wifi className="w-3.5 h-3.5" />
+                )}
+                <span>
+                  {isActivatingRealtime
+                    ? 'Mengonlinekan...'
+                    : realtimeConnected
+                    ? 'Pastikan Real-Time Online'
+                    : 'Onlinekan Koneksi Real-Time Portal'}
+                </span>
+              </button>
             </div>
           </div>
 

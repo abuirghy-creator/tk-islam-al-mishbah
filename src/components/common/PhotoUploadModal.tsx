@@ -12,7 +12,8 @@ import {
   User,
   Sliders,
   CheckCircle2,
-  Trash2
+  Trash2,
+  Smartphone
 } from 'lucide-react';
 
 interface PhotoUploadModalProps {
@@ -156,10 +157,21 @@ export const PhotoUploadModal: React.FC<PhotoUploadModalProps> = ({
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const nativeCameraInputRef = useRef<HTMLInputElement | null>(null);
+  const streamRef = useRef<MediaStream | null>(null);
+  const cameraRequestIdRef = useRef<number>(0);
+  const mountedRef = useRef<boolean>(true);
   const [isCameraActive, setIsCameraActive] = useState<boolean>(false);
   const [cameraError, setCameraError] = useState<string | null>(null);
   const [photoError, setPhotoError] = useState<string | null>(null);
   const [capturedSelfie, setCapturedSelfie] = useState<string | null>(null);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
 
   // Sync state on open
   useEffect(() => {
@@ -177,62 +189,139 @@ export const PhotoUploadModal: React.FC<PhotoUploadModalProps> = ({
 
   // Clean camera on unmount or tab switch
   useEffect(() => {
-    if (activeTab === 'camera') {
-      startCamera();
+    if (isOpen && activeTab === 'camera') {
+      void startCamera();
     } else {
       stopCamera();
     }
     return () => {
       stopCamera();
     };
-  }, [activeTab]);
+  }, [isOpen, activeTab]);
 
-  const startCamera = async () => {
-    setCameraError(null);
-    setIsCameraActive(false);
-    try {
-      if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
-        throw new Error('Browser Anda tidak mendukung akses kamera.');
-      }
-      const stream = await navigator.mediaDevices.getUserMedia({
-        video: {
-          facingMode: 'user',
-          width: { ideal: 640 },
-          height: { ideal: 640 }
-        },
-        audio: false
+  const stopCameraTracksOnly = () => {
+    if (streamRef.current) {
+      streamRef.current.getTracks().forEach((track) => {
+        try {
+          track.stop();
+        } catch {
+          // ignore
+        }
       });
-      if (videoRef.current) {
-        videoRef.current.srcObject = stream;
-        videoRef.current.play();
-        setIsCameraActive(true);
-      }
-    } catch (err: any) {
-      console.warn('Camera access failed:', err);
-      setCameraError(
-        err.name === 'NotAllowedError' || err.name === 'PermissionDeniedError'
-          ? 'Izin akses kamera ditolak. Silakan izinkan akses kamera di peramban Anda atau gunakan opsi Upload File.'
-          : 'Kamera tidak ditemukan atau sedang digunakan oleh aplikasi lain.'
-      );
-      setIsCameraActive(false);
+      streamRef.current = null;
+    }
+    if (videoRef.current && videoRef.current.srcObject) {
+      const stream = videoRef.current.srcObject as MediaStream;
+      stream.getTracks().forEach((track) => {
+        try {
+          track.stop();
+        } catch {
+          // ignore
+        }
+      });
+      videoRef.current.srcObject = null;
     }
   };
 
   const stopCamera = () => {
-    if (videoRef.current && videoRef.current.srcObject) {
-      const stream = videoRef.current.srcObject as MediaStream;
-      stream.getTracks().forEach((track) => track.stop());
-      videoRef.current.srcObject = null;
+    cameraRequestIdRef.current += 1;
+    stopCameraTracksOnly();
+    if (mountedRef.current) {
+      setIsCameraActive(false);
     }
-    setIsCameraActive(false);
+  };
+
+  const startCamera = async (retryCount = 0) => {
+    const reqId = ++cameraRequestIdRef.current;
+    if (mountedRef.current) {
+      setCameraError(null);
+      setIsCameraActive(false);
+    }
+    stopCameraTracksOnly();
+
+    try {
+      if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+        throw new Error('Browser Anda tidak mendukung akses kamera langsung.');
+      }
+
+      let stream: MediaStream | null = null;
+      let lastErr: unknown = null;
+      const tryGet = async (c: MediaStreamConstraints) => {
+        try {
+          return await navigator.mediaDevices.getUserMedia(c);
+        } catch (err) {
+          lastErr = err;
+          return null;
+        }
+      };
+
+      stream = await tryGet({
+        video: { facingMode: { ideal: 'user' }, width: { ideal: 640 }, height: { ideal: 640 } },
+        audio: false
+      });
+      if (!stream && reqId === cameraRequestIdRef.current) {
+        stream = await tryGet({ video: { facingMode: 'user' }, audio: false });
+      }
+      if (!stream && reqId === cameraRequestIdRef.current && navigator.mediaDevices.enumerateDevices) {
+        const devices = await navigator.mediaDevices.enumerateDevices().catch(() => []);
+        const videoInputs = devices.filter((d) => d.kind === 'videoinput' && d.deviceId);
+        const front = videoInputs.find((d) => /front|depan|user|selfie|facetime/i.test(d.label)) || videoInputs[0];
+        if (front) {
+          stream = await tryGet({ video: { deviceId: { exact: front.deviceId } }, audio: false });
+        }
+      }
+      if (!stream && reqId === cameraRequestIdRef.current) {
+        stream = await tryGet({ video: true, audio: false });
+      }
+      if (!stream) {
+        throw lastErr || new Error('Kamera tidak tersedia');
+      }
+
+      if (!mountedRef.current || reqId !== cameraRequestIdRef.current) {
+        stream.getTracks().forEach((t) => t.stop());
+        return;
+      }
+
+      streamRef.current = stream;
+      if (videoRef.current) {
+        videoRef.current.muted = true;
+        videoRef.current.playsInline = true;
+        videoRef.current.srcObject = stream;
+        await videoRef.current.play().catch(() => {});
+        if (mountedRef.current && reqId === cameraRequestIdRef.current) {
+          setIsCameraActive(true);
+        }
+      }
+    } catch (err: any) {
+      if (!mountedRef.current || reqId !== cameraRequestIdRef.current) return;
+      const name = String(err?.name || '').toLowerCase();
+      if (retryCount === 0 && (name === 'notreadableerror' || name === 'trackstarterror' || name === 'aborterror')) {
+        window.setTimeout(() => {
+          if (mountedRef.current && reqId === cameraRequestIdRef.current) {
+            void startCamera(1);
+          }
+        }, 450);
+        return;
+      }
+      setCameraError(
+        err?.name === 'NotAllowedError' || err?.name === 'PermissionDeniedError'
+          ? 'Izin akses kamera ditolak. Silakan izinkan akses kamera di peramban Anda, pakai Kamera HP langsung, atau gunakan Upload File.'
+          : 'Kamera browser tidak ditemukan atau sedang digunakan oleh aplikasi lain. Anda tetap bisa memakai tombol Kamera HP atau Upload File.'
+      );
+      setIsCameraActive(false);
+    }
   };
 
   // Capture frame from webcam
   const capturePhoto = () => {
     if (!videoRef.current) return;
     const video = videoRef.current;
+    if (video.readyState < 2 || video.videoWidth === 0 || video.videoHeight === 0) {
+      setCameraError('Gambar kamera masih dimuat, tunggu sebentar atau gunakan Kamera HP.');
+      return;
+    }
     const canvas = document.createElement('canvas');
-    const size = Math.min(video.videoWidth, video.videoHeight) || 400;
+    const size = Math.min(video.videoWidth, video.videoHeight);
     canvas.width = 320;
     canvas.height = 320;
 
@@ -241,7 +330,11 @@ export const PhotoUploadModal: React.FC<PhotoUploadModalProps> = ({
       // Crop square center
       const startX = (video.videoWidth - size) / 2;
       const startY = (video.videoHeight - size) / 2;
+      ctx.save();
+      ctx.translate(320, 0);
+      ctx.scale(-1, 1);
       ctx.drawImage(video, startX, startY, size, size, 0, 0, 320, 320);
+      ctx.restore();
 
       const dataUrl = canvas.toDataURL('image/jpeg', 0.88);
       setCapturedSelfie(dataUrl);
@@ -253,7 +346,7 @@ export const PhotoUploadModal: React.FC<PhotoUploadModalProps> = ({
   const retakePhoto = () => {
     setCapturedSelfie(null);
     setSelectedPhoto(currentPhotoUrl);
-    startCamera();
+    void startCamera();
   };
 
   // Compress & square crop uploaded image
@@ -379,7 +472,7 @@ export const PhotoUploadModal: React.FC<PhotoUploadModalProps> = ({
     <div className="fixed inset-0 z-50 overflow-y-auto bg-black/60 backdrop-blur-xs flex items-center justify-center p-3 sm:p-4">
       <div className="bg-white rounded-3xl max-w-xl w-full shadow-2xl border border-slate-200 overflow-hidden animate-in zoom-in-95 duration-150">
         {/* Header */}
-        <div className="p-4 sm:p-5 bg-gradient-to-r from-emerald-800 to-teal-800 text-white flex items-center justify-between">
+        <div className="p-4 sm:p-5 bg-gradient-to-r from-emerald-600 to-teal-600 text-white flex items-center justify-between">
           <div className="flex items-center gap-3">
             <div className="p-2 bg-emerald-700/80 rounded-xl text-emerald-200">
               <Camera className="w-5 h-5" />
@@ -571,20 +664,49 @@ export const PhotoUploadModal: React.FC<PhotoUploadModalProps> = ({
           {/* TAB 2: LIVE WEBCAM */}
           {activeTab === 'camera' && (
             <div className="space-y-4 text-center">
+              <input
+                ref={nativeCameraInputRef}
+                type="file"
+                accept="image/*"
+                capture="user"
+                onChange={(e) => {
+                  const f = e.target.files?.[0];
+                  e.target.value = '';
+                  if (f) processImageFile(f);
+                }}
+                className="hidden"
+              />
               {cameraError ? (
-                <div className="p-4 bg-amber-50 border border-amber-200 rounded-2xl text-left space-y-2">
+                <div className="p-4 bg-amber-50 border border-amber-200 rounded-2xl text-left space-y-3">
                   <div className="flex items-center gap-2 text-amber-800 font-bold text-xs">
                     <AlertCircle className="w-4 h-4 shrink-0 text-amber-600" />
                     <span>Akses Kamera Terkendala</span>
                   </div>
                   <p className="text-xs text-amber-700">{cameraError}</p>
-                  <button
-                    type="button"
-                    onClick={() => setActiveTab('upload')}
-                    className="px-3 py-1.5 bg-amber-600 text-white rounded-xl text-xs font-bold hover:bg-amber-700 transition-colors"
-                  >
-                    Gunakan Upload File Saja
-                  </button>
+                  <div className="flex flex-wrap gap-2">
+                    <button
+                      type="button"
+                      onClick={() => void startCamera()}
+                      className="px-3 py-1.5 bg-emerald-700 text-white rounded-xl text-xs font-bold hover:bg-emerald-800 transition-colors cursor-pointer"
+                    >
+                      Coba Hidupkan Kamera
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => nativeCameraInputRef.current?.click()}
+                      className="px-3 py-1.5 bg-amber-400 text-slate-950 rounded-xl text-xs font-bold hover:bg-amber-300 transition-colors inline-flex items-center gap-1.5 cursor-pointer"
+                    >
+                      <Smartphone className="w-3.5 h-3.5" />
+                      <span>Buka Kamera HP</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setActiveTab('upload')}
+                      className="px-3 py-1.5 bg-amber-600 text-white rounded-xl text-xs font-bold hover:bg-amber-700 transition-colors cursor-pointer"
+                    >
+                      Upload File
+                    </button>
+                  </div>
                 </div>
               ) : (
                 <div className="space-y-3">

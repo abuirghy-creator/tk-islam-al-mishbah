@@ -16,12 +16,22 @@ import {
   BookOpen,
   ClipboardEdit,
   UserCheck,
-  Clock
+  Clock,
+  Download,
+  Volume2,
+  VolumeX
 } from 'lucide-react';
 import confetti from 'canvas-confetti';
 import { StudentCardModal } from '../cards/StudentCardModal';
 import { ExcelImportModal } from '../master/ExcelImportModal';
 import { AndroidBarcodeCamera } from './AndroidBarcodeCamera';
+import { resolveTeacherNameFromGroup } from '../../utils/reportSignatures';
+import { exportStudentIdCardPDF } from '../../services/pdfService';
+import {
+  playAhlanWaSahlanAudio,
+  playScanErrorTone,
+  unlockScanAudioEngine
+} from '../../utils/scanAudio';
 
 const STATUS_LIST: AttendanceStatus[] = ['Hadir', 'Terlambat', 'Izin', 'Sakit', 'Alpa'];
 
@@ -36,6 +46,7 @@ const QUICK_MANUAL_NOTES = [
 export const StudentAttendance: React.FC = () => {
   const {
     students,
+    teachers,
     studentAttendance,
     recordStudentAttendance,
     batchUpdateStudentAttendance,
@@ -59,6 +70,7 @@ export const StudentAttendance: React.FC = () => {
   const [manualQuickStudentId, setManualQuickStudentId] = useState<string>('');
   const [manualQuickStatus, setManualQuickStatus] = useState<AttendanceStatus>('Hadir');
   const [manualQuickNote, setManualQuickNote] = useState<string>('Lupa membawa kartu barcode');
+  const [voiceGreetingEnabled, setVoiceGreetingEnabled] = useState<boolean>(true);
 
   // Excel Modal
   const [isExcelModalOpen, setIsExcelModalOpen] = useState(false);
@@ -298,10 +310,14 @@ export const StudentAttendance: React.FC = () => {
       setScanMessage({
         type: isLate ? 'warning' : 'success',
         text: isLate
-          ? `⚠️ Scan Berhasil: ${matchedStudent.name} tercatat TERLAMBAT (${now.toLocaleTimeString('id-ID')} WIB)`
-          : `✅ Scan Berhasil: ${matchedStudent.name} HADIR (${now.toLocaleTimeString('id-ID')} WIB)`,
+          ? `⚠️ Ahlan wa Sahlan! Scan Berhasil: ${matchedStudent.name} tercatat TERLAMBAT (${now.toLocaleTimeString('id-ID')} WIB)`
+          : `✅ Ahlan wa Sahlan! Scan Berhasil: ${matchedStudent.name} HADIR (${now.toLocaleTimeString('id-ID')} WIB)`,
         student: matchedStudent
       });
+
+      if (voiceGreetingEnabled) {
+        playAhlanWaSahlanAudio(matchedStudent.name);
+      }
 
       try {
         confetti({
@@ -313,6 +329,9 @@ export const StudentAttendance: React.FC = () => {
         // ignore
       }
     } else {
+      if (voiceGreetingEnabled) {
+        playScanErrorTone();
+      }
       setScanMessage({
         type: 'error',
         text: `Barcode / NIS "${trimmed}" tidak terdaftar dalam database TK Al Mishbah! Gunakan fitur Absensi Manual jika santri lupa membawa kartu.`
@@ -392,20 +411,20 @@ export const StudentAttendance: React.FC = () => {
   return (
     <div className="space-y-6">
       {/* Top Banner */}
-      <div className="bg-gradient-to-r from-teal-900 via-emerald-800 to-teal-800 rounded-3xl p-6 text-white shadow-lg flex flex-col md:flex-row justify-between items-start md:items-center gap-4">
+      <div className="bg-gradient-to-r from-emerald-600 via-emerald-600 to-teal-600 rounded-3xl p-6 text-white shadow-lg border border-emerald-400/40 flex flex-col md:flex-row justify-between items-start md:items-center gap-4">
         <div>
           <div className="flex items-center gap-2 mb-1">
-            <span className="p-1.5 bg-teal-700/80 rounded-lg text-amber-300">
+            <span className="p-1.5 bg-white/15 rounded-lg text-amber-200">
               <ScanLine className="w-5 h-5" />
             </span>
-            <span className="text-xs uppercase font-bold tracking-wider text-emerald-200">
+            <span className="text-xs uppercase font-bold tracking-wider text-emerald-50">
               Presensi Siswa Real-Time & Terhubung Database
             </span>
           </div>
           <h2 className="text-xl sm:text-2xl font-extrabold">
             Presensi Barcode, Absen Manual & Kelompok Halaqoh
           </h2>
-          <p className="text-xs sm:text-sm text-emerald-100 max-w-xl mt-1">
+          <p className="text-xs sm:text-sm text-emerald-50 max-w-xl mt-1">
             Santri dapat scan barcode kartu atau langsung dicatat secara manual oleh guru di gerbang/kelas jika tidak membawa kartu, maupun per kelompok halaqoh.
           </p>
         </div>
@@ -524,9 +543,53 @@ export const StudentAttendance: React.FC = () => {
                     onSwitchToManual={() => setScanPanelMode('manual')}
                   />
 
+                  {/* Audio Greeting Status & Controls */}
+                  <div className="mt-3 px-3.5 py-2.5 rounded-2xl bg-emerald-50 border border-emerald-200 flex flex-wrap items-center justify-between gap-2 text-xs">
+                    <div className="flex items-center gap-2 text-emerald-900">
+                      {voiceGreetingEnabled ? (
+                        <Volume2 className="w-4 h-4 text-emerald-700 shrink-0" />
+                      ) : (
+                        <VolumeX className="w-4 h-4 text-slate-400 shrink-0" />
+                      )}
+                      <span>
+                        Audio Sambutan Scan Berhasil:{' '}
+                        <strong className="text-emerald-800">
+                          {voiceGreetingEnabled ? '"Ahlan wa Sahlan" Aktif' : 'Nonaktif (Bisu)'}
+                        </strong>
+                      </span>
+                    </div>
+                    <div className="flex items-center gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          unlockScanAudioEngine();
+                          setVoiceGreetingEnabled(true);
+                          playAhlanWaSahlanAudio('Ananda Sholeh');
+                        }}
+                        className="px-2.5 py-1 bg-white hover:bg-emerald-100 text-emerald-800 border border-emerald-300 rounded-lg font-bold text-[11px] transition-colors cursor-pointer"
+                      >
+                        Tes Suara
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          unlockScanAudioEngine();
+                          setVoiceGreetingEnabled((prev) => !prev);
+                        }}
+                        className={`px-2.5 py-1 rounded-lg font-bold text-[11px] transition-colors cursor-pointer ${
+                          voiceGreetingEnabled
+                            ? 'bg-emerald-700 text-white hover:bg-emerald-800'
+                            : 'bg-slate-200 text-slate-700 hover:bg-slate-300'
+                        }`}
+                      >
+                        {voiceGreetingEnabled ? 'Bisu' : 'Aktifkan'}
+                      </button>
+                    </div>
+                  </div>
+
                   {currentUser.role === 'guru' && (
-                    <div className="mt-3 px-3.5 py-2 rounded-xl bg-emerald-50 border border-emerald-200 text-[11px] text-emerald-900 flex items-center gap-2">
-                      <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+                    <div className="mt-2.5 px-3.5 py-2 rounded-xl bg-teal-50 border border-teal-200 text-[11px] text-teal-900 flex items-center gap-2">
+                      <CheckCircle2 className="w-4 h-4 text-teal-600 shrink-0" />
                       <span>
                         Mode Guru aktif: Kamera Android otomatis terhubung ke pemindai barcode &amp; QR santri saat Anda masuk aplikasi.
                       </span>
@@ -541,7 +604,7 @@ export const StudentAttendance: React.FC = () => {
                         type="text"
                         value={barcodeInput}
                         onChange={(e) => setBarcodeInput(e.target.value)}
-                        placeholder="Ketik atau tempel kode barcode (Contoh: TK-AM-202401 atau NISN)..."
+                        placeholder="Ketik atau tempel kode barcode (Contoh: TK-AM-202401 atau Nomor Induk)..."
                         className="w-full pl-9 pr-4 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs font-mono uppercase focus:outline-emerald-600 focus:bg-white"
                       />
                     </div>
@@ -588,7 +651,7 @@ export const StudentAttendance: React.FC = () => {
 
                     <div>
                       <label className="block text-[11px] font-bold text-slate-700 mb-1">
-                        Cari Nama / NISN / Barcode Santri
+                        Cari Nama / Nomor Induk / Barcode Santri
                       </label>
                       <div className="relative">
                         <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-2.5" />
@@ -596,7 +659,7 @@ export const StudentAttendance: React.FC = () => {
                           type="text"
                           value={manualQuickSearch}
                           onChange={(e) => setManualQuickSearch(e.target.value)}
-                          placeholder="Ketik nama atau NISN..."
+                          placeholder="Ketik nama atau Nomor Induk..."
                           className="w-full pl-8 pr-3 py-2 bg-white border border-slate-300 rounded-xl text-xs focus:outline-emerald-600"
                         />
                       </div>
@@ -647,7 +710,7 @@ export const StudentAttendance: React.FC = () => {
                           {selectedQuickStudent.name}
                         </div>
                         <div className="text-[11px] text-slate-500 truncate">
-                          {selectedQuickStudent.className} • NISN: {selectedQuickStudent.nisn} •{' '}
+                          {selectedQuickStudent.className} • Nomor Induk: {selectedQuickStudent.nisn} •{' '}
                           <span className="font-mono text-emerald-700">{selectedQuickStudent.barcode}</span>
                         </div>
                       </div>
@@ -1205,8 +1268,11 @@ export const StudentAttendance: React.FC = () => {
                 <div>
                   <h4 className="text-sm font-bold text-slate-900">{currentHalaqohInfo.name}</h4>
                   <p className="text-xs text-slate-600 mt-0.5">
-                    Pembimbing / Musyrifah: <strong>{currentHalaqohInfo.mentorName}</strong> •{' '}
-                    {currentHalaqohInfo.room} • {currentHalaqohInfo.scheduleTime}
+                    Guru Pengampu Halaqoh:{' '}
+                    <strong>
+                      {resolveTeacherNameFromGroup(currentHalaqohInfo, teachers) || currentHalaqohInfo.mentorName}
+                    </strong>{' '}
+                    • {currentHalaqohInfo.room} • {currentHalaqohInfo.scheduleTime}
                   </p>
                 </div>
               </div>
@@ -1396,24 +1462,49 @@ export const StudentAttendance: React.FC = () => {
                       </span>
                     </div>
                     <h4 className="text-xs font-bold text-slate-800 truncate mt-1">{std.name}</h4>
-                    <p className="text-[10px] text-slate-500 font-mono">NISN: {std.nisn}</p>
-                    <p className="text-[10px] text-emerald-800 font-medium truncate mt-0.5">
-                      📖 {std.halaqohGroup}
+                    <p className="text-[10px] text-emerald-800 font-mono font-bold">
+                      No. Induk: {std.id} • {std.nisn}
+                    </p>
+                    <p className="text-[10px] text-slate-500 truncate mt-0.5">
+                      📍 {std.address || '-'}
                     </p>
                   </div>
                 </div>
 
-                {/* Barcode visual preview & print button */}
-                <div className="mt-3 pt-3 border-t border-slate-100 flex items-center justify-between">
-                  <div className="font-mono text-xs font-bold text-slate-700 tracking-widest bg-slate-100 px-2.5 py-1 rounded-md">
-                    ||| {std.barcode} |||
+                {/* Per-child PDF Download & Preview buttons */}
+                <div className="mt-3 pt-3 border-t border-slate-100 flex flex-wrap items-center justify-between gap-1.5">
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        exportStudentIdCardPDF(std, {
+                          orientation: 'portrait',
+                          schoolProfile
+                        })
+                      }
+                      className="px-2.5 py-1.5 bg-emerald-700 hover:bg-emerald-800 text-white text-[10px] font-bold rounded-xl shadow-xs transition-all flex items-center gap-1 cursor-pointer"
+                    >
+                      <Download className="w-3 h-3" /> PDF Portrait
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        exportStudentIdCardPDF(std, {
+                          orientation: 'landscape',
+                          schoolProfile
+                        })
+                      }
+                      className="px-2.5 py-1.5 bg-teal-700 hover:bg-teal-800 text-white text-[10px] font-bold rounded-xl shadow-xs transition-all flex items-center gap-1 cursor-pointer"
+                    >
+                      <Download className="w-3 h-3" /> PDF Landscape
+                    </button>
                   </div>
                   <button
                     type="button"
                     onClick={() => setSelectedStudentForCard(std)}
-                    className="px-3 py-1.5 bg-emerald-700 hover:bg-emerald-800 text-white text-[11px] font-bold rounded-xl shadow-xs transition-all flex items-center gap-1 cursor-pointer"
+                    className="px-2.5 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-700 text-[10px] font-bold rounded-xl transition-all flex items-center gap-1 cursor-pointer"
                   >
-                    <Printer className="w-3.5 h-3.5" /> Cetak Kartu
+                    <Printer className="w-3 h-3" /> Pratinjau
                   </button>
                 </div>
               </div>

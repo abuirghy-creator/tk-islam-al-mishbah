@@ -19,6 +19,10 @@ import { SchoolGallery } from './components/gallery/SchoolGallery';
 import { SchoolProfileView } from './components/profile/SchoolProfileView';
 import { PublishManagerModal } from './components/publish/PublishManagerModal';
 import { PortalShareModal } from './components/publish/PortalShareModal';
+import { RealtimePortalPanel } from './components/publish/RealtimePortalPanel';
+import { IntegrationsPanel } from './components/integrations/IntegrationsPanel';
+import { StudentCardPrintMenu } from './components/cards/StudentCardPrintMenu';
+import { OfflineIndicator } from './components/common/PWAInstallSection';
 import { SCHOOL_ASSETS } from './assets/images';
 import { Menu, Home, ArrowLeft, ChevronRight } from 'lucide-react';
 
@@ -32,15 +36,18 @@ const TAB_LABELS: Record<string, string> = {
   'student-att': 'Absensi Murid (Scan & Manual)',
   'gps-tracker': 'Pelacakan Lokasi GPS',
   'master-data': 'Data Guru, Staf & Murid',
+  'student-cards': 'Cetak Kartu Siswa (PDF)',
   halaqoh: 'Halaqoh Tahfidz Cilik',
-  reports: 'Laporan Presensi (PDF/XLS)',
+  reports: 'Laporan Presensi & Mutabaah (PDF/XLS)',
   spp: 'Pembayaran SPP Online',
   chat: 'Chat Ortu & Guru',
   gallery: 'Galeri & Pengumuman',
-  'school-profile': 'Profil & Logo Sekolah'
+  'school-profile': 'Profil & Logo Sekolah',
+  'realtime-portal': 'Koneksi Real-Time Portal',
+  integrations: 'Integrasi & Domain'
 };
 
-const ORTU_ALLOWED_TABS = new Set(['dashboard', 'gallery', 'reports', 'halaqoh']);
+const ORTU_ALLOWED_TABS = new Set(['dashboard', 'gallery', 'reports', 'halaqoh', 'realtime-portal', 'integrations']);
 
 const AppContent: React.FC = () => {
   const { schoolProfile, isAuthenticated, currentUser } = useApp();
@@ -91,7 +98,12 @@ const AppContent: React.FC = () => {
   }, [isParent, currentUser.id, activeTab]);
 
   if (!isAuthenticated) {
-    return <LoginScreen />;
+    return (
+      <>
+        <LoginScreen />
+        <OfflineIndicator />
+      </>
+    );
   }
 
   const navigateTab = (tab: string) => {
@@ -136,6 +148,8 @@ const AppContent: React.FC = () => {
         return <LocationTracker />;
       case 'master-data':
         return <MasterDataManagement />;
+      case 'student-cards':
+        return <StudentCardPrintMenu />;
       case 'halaqoh':
         return <HalaqohTahfidz />;
       case 'reports':
@@ -148,6 +162,14 @@ const AppContent: React.FC = () => {
         return <SchoolGallery />;
       case 'school-profile':
         return <SchoolProfileView onOpenPublishModal={() => setIsPublishModalOpen(true)} />;
+      case 'realtime-portal':
+        return (
+          <RealtimePortalPanel
+            onOpenPublishModal={isParent ? undefined : () => setIsPublishModalOpen(true)}
+          />
+        );
+      case 'integrations':
+        return <IntegrationsPanel onNavigateTab={navigateTab} />;
       default:
         return (
           <Dashboard
@@ -159,7 +181,7 @@ const AppContent: React.FC = () => {
   };
 
   return (
-    <div className="min-h-screen bg-slate-50 flex flex-col font-sans selection:bg-emerald-200 selection:text-emerald-900">
+    <div className="min-h-screen bg-[#f4fbf7] flex flex-col font-sans selection:bg-emerald-200 selection:text-emerald-900">
       {gmpQuotaExceeded && (
         <div className="bg-amber-50 border-b border-amber-200 text-amber-900 px-4 py-2.5 text-xs md:text-sm text-center sticky top-0 z-50 shadow-sm">
           <span>
@@ -184,13 +206,14 @@ const AppContent: React.FC = () => {
         onNavigateToProfile={isParent ? goToHome : () => navigateTab('school-profile')}
         onOpenPublishModal={isParent ? undefined : () => setIsPublishModalOpen(true)}
         onOpenShareModal={isParent ? undefined : () => setIsSharePortalModalOpen(true)}
+        onOpenRealtimeMenu={() => navigateTab('realtime-portal')}
       />
 
       {/* Mobile Subheader Bar for Navigation Drawer */}
-      <div className="lg:hidden bg-emerald-800 text-white px-4 py-2 flex items-center justify-between gap-2 border-b border-emerald-700">
+      <div className="lg:hidden bg-emerald-600 text-white px-4 py-2 flex items-center justify-between gap-2 border-b border-emerald-500">
         <button
           onClick={() => setIsMobileSidebarOpen(true)}
-          className="flex items-center gap-2 text-xs font-bold bg-emerald-900/60 px-3 py-1.5 rounded-xl border border-emerald-600/50 cursor-pointer"
+          className="flex items-center gap-2 text-xs font-bold bg-emerald-700/70 px-3 py-1.5 rounded-xl border border-emerald-400/50 cursor-pointer"
         >
           <Menu className="w-4 h-4 text-amber-300" />
           <span>Menu</span>
@@ -227,7 +250,7 @@ const AppContent: React.FC = () => {
         {/* Content View Area */}
         <main className="flex-1 p-4 sm:p-6 lg:p-8 min-w-0">
           {effectiveTab !== 'dashboard' && (
-            <div className="mb-4 sm:mb-5 flex flex-wrap items-center justify-between gap-3 bg-white border border-emerald-100 rounded-2xl px-4 py-2.5 shadow-2xs">
+            <div className="mb-4 sm:mb-5 flex flex-wrap items-center justify-between gap-3 bg-white border border-emerald-200/80 rounded-2xl px-4 py-2.5 shadow-2xs">
               <div className="flex items-center gap-2 text-xs text-slate-500 min-w-0">
                 <button
                   type="button"
@@ -237,8 +260,8 @@ const AppContent: React.FC = () => {
                   <Home className="w-3.5 h-3.5" />
                   <span>Beranda</span>
                 </button>
-                <ChevronRight className="w-3.5 h-3.5 text-slate-400 shrink-0" />
-                <span className="font-bold text-slate-800 truncate">
+                <ChevronRight className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+                <span className="font-bold text-emerald-950 truncate">
                   {currentTabLabel}
                 </span>
               </div>
@@ -246,7 +269,7 @@ const AppContent: React.FC = () => {
               <button
                 type="button"
                 onClick={goToHome}
-                className="px-3.5 py-2 bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-extrabold rounded-xl shadow-xs flex items-center gap-1.5 transition-colors cursor-pointer shrink-0"
+                className="px-3.5 py-2 bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-extrabold rounded-xl shadow-xs flex items-center gap-1.5 transition-colors cursor-pointer shrink-0"
               >
                 <ArrowLeft className="w-3.5 h-3.5 text-amber-300" />
                 <Home className="w-3.5 h-3.5" />
@@ -258,7 +281,7 @@ const AppContent: React.FC = () => {
           {renderActiveView()}
 
           {effectiveTab !== 'dashboard' && (
-            <div className="mt-6 pt-4 border-t border-slate-200/80 flex justify-start">
+            <div className="mt-6 pt-4 border-t border-emerald-200/70 flex justify-start">
               <button
                 type="button"
                 onClick={goToHome}
@@ -274,7 +297,7 @@ const AppContent: React.FC = () => {
       </div>
 
       {/* Footer */}
-      <footer className="bg-white border-t border-slate-200 py-6 text-center text-xs text-slate-500 mt-12">
+      <footer className="bg-white border-t border-emerald-100 py-6 text-center text-xs text-slate-500 mt-12">
         <div className="max-w-7xl mx-auto px-4 flex flex-col sm:flex-row items-center justify-between gap-4">
           <div className="flex items-center gap-3">
             <img
@@ -329,6 +352,8 @@ const AppContent: React.FC = () => {
           onClose={() => setIsSharePortalModalOpen(false)}
         />
       )}
+
+      <OfflineIndicator />
     </div>
   );
 };

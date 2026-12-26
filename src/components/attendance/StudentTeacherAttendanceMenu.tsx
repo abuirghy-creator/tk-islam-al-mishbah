@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { useApp } from '../../context/AppContext';
 import { StudentAttendance } from './StudentAttendance';
 import { TeacherSelfieAttendance } from './TeacherSelfieAttendance';
@@ -16,9 +16,17 @@ import {
   CheckCircle2,
   AlertCircle,
   Database,
-  RefreshCw
+  RefreshCw,
+  ArrowLeft,
+  Pencil,
+  Trash2,
+  X,
+  Check
 } from 'lucide-react';
 import { getPersonCategory } from '../../utils/workSchedule';
+import { TeacherSelfiePreviewModal, SelfiePreviewTarget } from './TeacherSelfiePreviewModal';
+import { TeacherSelfieThumbnails } from './TeacherSelfieThumbnails';
+import { AttendanceStatus, StudentAttendanceRecord, TeacherAttendanceRecord } from '../../types';
 
 interface StudentTeacherAttendanceMenuProps {
   onNavigateTab?: (tabKey: string) => void;
@@ -43,7 +51,11 @@ export const StudentTeacherAttendanceMenu: React.FC<StudentTeacherAttendanceMenu
     canEditSchoolData,
     syncToDatabaseNow,
     isSyncing,
-    databaseSyncInfo
+    databaseSyncInfo,
+    updateStudentAttendanceRecord,
+    deleteStudentAttendanceRecord,
+    updateTeacherAttendanceEntry,
+    deleteTeacherAttendanceRecord
   } = useApp();
 
   const [section, setSection] = useState<HubSection>(initialSection);
@@ -52,6 +64,50 @@ export const StudentTeacherAttendanceMenu: React.FC<StudentTeacherAttendanceMenu
   const [studentStatusFilter, setStudentStatusFilter] = useState<StudentFilterStatus>('Semua');
   const [teacherSearch, setTeacherSearch] = useState<string>('');
   const [staffFilter, setStaffFilter] = useState<StaffFilterRole>('all');
+  const [previewSelfieTarget, setPreviewSelfieTarget] = useState<SelfiePreviewTarget | null>(null);
+
+  const [editStudentForm, setEditStudentForm] = useState<{
+    studentId: string;
+    studentName: string;
+    className: string;
+    date: string;
+    status: AttendanceStatus;
+    time: string;
+    method: StudentAttendanceRecord['method'];
+    notes: string;
+  } | null>(null);
+
+  const [editTeacherForm, setEditTeacherForm] = useState<{
+    teacherId: string;
+    teacherName: string;
+    position: string;
+    categoryLabel: string;
+    date: string;
+    status: TeacherAttendanceRecord['status'];
+    time: string;
+    checkOutTime: string;
+    notes: string;
+  } | null>(null);
+
+  const [deleteConfirmTarget, setDeleteConfirmTarget] = useState<{
+    kind: 'student' | 'teacher';
+    recordId: string;
+    name: string;
+    subLabel: string;
+  } | null>(null);
+
+  useEffect(() => {
+    if (!editStudentForm && !editTeacherForm && !deleteConfirmTarget) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setEditStudentForm(null);
+        setEditTeacherForm(null);
+        setDeleteConfirmTarget(null);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [editStudentForm, editTeacherForm, deleteConfirmTarget]);
 
   const todayStr = new Date().toISOString().split('T')[0];
   const todayFormatted = useMemo(() => {
@@ -195,34 +251,49 @@ export const StudentTeacherAttendanceMenu: React.FC<StudentTeacherAttendanceMenu
   return (
     <div className="space-y-6">
       {/* Header Workspace Banner + Unified Navigation Switcher */}
-      <div className="bg-white rounded-2xl border border-slate-200 p-5 sm:p-6">
+      <div className="bg-gradient-to-r from-emerald-600 via-emerald-600 to-teal-600 rounded-3xl border border-emerald-400/40 p-5 sm:p-6 text-white shadow-lg">
         <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
           <div className="min-w-0">
-            <div className="flex flex-wrap items-center gap-2 text-xs text-slate-500 font-medium mb-1">
-              <span className="inline-flex items-center gap-1.5 text-emerald-700 font-semibold">
+            <div className="flex flex-wrap items-center gap-2 text-xs text-emerald-100 font-medium mb-1.5">
+              <button
+                type="button"
+                onClick={() => {
+                  if (section !== 'overview') {
+                    setSection('overview');
+                  } else if (onNavigateTab) {
+                    onNavigateTab('dashboard');
+                  }
+                }}
+                className="inline-flex items-center gap-1.5 px-3 py-1 rounded-xl bg-white/15 hover:bg-white/25 text-white font-bold text-xs transition-colors whitespace-nowrap shrink-0 cursor-pointer border border-white/20"
+              >
+                <ArrowLeft className="w-3.5 h-3.5 text-amber-300" />
+                <span>{section !== 'overview' ? 'Kembali ke Daftar Absensi' : 'Kembali'}</span>
+              </button>
+              <span aria-hidden="true">·</span>
+              <span className="inline-flex items-center gap-1.5 text-amber-300 font-bold uppercase tracking-wider">
                 <ClipboardCheck className="w-4 h-4" />
                 Pusat Kehadiran Sekolah
               </span>
               <span aria-hidden="true">·</span>
               <span>{todayFormatted}</span>
             </div>
-            <h1 className="text-xl sm:text-2xl font-extrabold text-slate-900 tracking-tight">
+            <h1 className="text-xl sm:text-2xl font-extrabold text-white tracking-tight">
               Menu Absensi Murid dan Guru
             </h1>
-            <p className="text-xs sm:text-sm text-slate-600 mt-1 max-w-2xl">
+            <p className="text-xs sm:text-sm text-emerald-100 mt-1 max-w-2xl">
               Kelola presensi harian santri (barcode/QR kamera Android &amp; absen manual) serta presensi selfie masuk/keluar guru dan karyawan dalam satu menu terpadu.
             </p>
           </div>
 
           {/* Primary Segmented Control */}
-          <div className="bg-slate-100 p-1 rounded-xl flex items-center gap-1 overflow-x-auto shrink-0">
+          <div className="bg-black/25 p-1.5 rounded-2xl border border-white/15 flex items-center gap-1 overflow-x-auto shrink-0">
             <button
               type="button"
               onClick={() => setSection('overview')}
-              className={`px-3.5 py-2 rounded-lg text-xs font-bold transition-colors flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer ${
+              className={`px-3.5 py-2 rounded-xl text-xs font-bold transition-colors flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer ${
                 section === 'overview'
-                  ? 'bg-emerald-700 text-white shadow-xs'
-                  : 'text-slate-600 hover:text-slate-900'
+                  ? 'bg-white text-emerald-900 shadow-md'
+                  : 'text-emerald-100 hover:text-white hover:bg-white/10'
               }`}
             >
               <Users className="w-3.5 h-3.5" />
@@ -232,10 +303,10 @@ export const StudentTeacherAttendanceMenu: React.FC<StudentTeacherAttendanceMenu
             <button
               type="button"
               onClick={() => setSection('students')}
-              className={`px-3.5 py-2 rounded-lg text-xs font-bold transition-colors flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer ${
+              className={`px-3.5 py-2 rounded-xl text-xs font-bold transition-colors flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer ${
                 section === 'students'
-                  ? 'bg-emerald-700 text-white shadow-xs'
-                  : 'text-slate-600 hover:text-slate-900'
+                  ? 'bg-white text-emerald-900 shadow-md'
+                  : 'text-emerald-100 hover:text-white hover:bg-white/10'
               }`}
             >
               <ScanLine className="w-3.5 h-3.5" />
@@ -245,10 +316,10 @@ export const StudentTeacherAttendanceMenu: React.FC<StudentTeacherAttendanceMenu
             <button
               type="button"
               onClick={() => setSection('teachers')}
-              className={`px-3.5 py-2 rounded-lg text-xs font-bold transition-colors flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer ${
+              className={`px-3.5 py-2 rounded-xl text-xs font-bold transition-colors flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer ${
                 section === 'teachers'
-                  ? 'bg-emerald-700 text-white shadow-xs'
-                  : 'text-slate-600 hover:text-slate-900'
+                  ? 'bg-white text-emerald-900 shadow-md'
+                  : 'text-emerald-100 hover:text-white hover:bg-white/10'
               }`}
             >
               <Camera className="w-3.5 h-3.5" />
@@ -497,13 +568,14 @@ export const StudentTeacherAttendanceMenu: React.FC<StudentTeacherAttendanceMenu
                       <th className="py-2.5 px-4">Santri &amp; Kelas</th>
                       <th className="py-2.5 px-3">Waktu</th>
                       <th className="py-2.5 px-3">Metode</th>
-                      <th className="py-2.5 px-4 text-right">Status</th>
+                      <th className="py-2.5 px-3">Status</th>
+                      <th className="py-2.5 px-4 text-right">Aksi</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100 text-xs">
                     {filteredStudentRows.length === 0 ? (
                       <tr>
-                        <td colSpan={4} className="py-10 px-4 text-center text-slate-500">
+                        <td colSpan={5} className="py-10 px-4 text-center text-slate-500">
                           <p className="font-semibold text-slate-700">
                             Tidak ada data santri yang cocok dengan filter.
                           </p>
@@ -545,13 +617,57 @@ export const StudentTeacherAttendanceMenu: React.FC<StudentTeacherAttendanceMenu
                             <td className="py-2.5 px-3 text-slate-600 whitespace-nowrap">
                               {record ? record.method : '—'}
                             </td>
-                            <td className={`py-2.5 px-4 text-right font-bold whitespace-nowrap ${statusColor}`}>
+                            <td className={`py-2.5 px-3 font-bold whitespace-nowrap ${statusColor}`}>
                               {statusText === 'Hadir' && (
                                 <span className="inline-flex items-center gap-1">
                                   <CheckCircle2 className="w-3.5 h-3.5" /> Hadir
                                 </span>
                               )}
                               {statusText !== 'Hadir' && statusText}
+                            </td>
+                            <td className="py-2.5 px-4 text-right whitespace-nowrap">
+                              <div className="inline-flex items-center gap-1.5">
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    setEditStudentForm({
+                                      studentId: student.id,
+                                      studentName: student.name,
+                                      className: student.className,
+                                      date: todayStr,
+                                      status: record?.status || 'Hadir',
+                                      time:
+                                        record?.time?.slice(0, 5) ||
+                                        new Date().toTimeString().slice(0, 5),
+                                      method: record?.method || 'Manual Guru',
+                                      notes: record?.notes || ''
+                                    })
+                                  }
+                                  className="px-2.5 py-1 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-200 rounded-lg text-[11px] font-bold inline-flex items-center gap-1 transition-colors cursor-pointer"
+                                  title={`Edit absensi ${student.name}`}
+                                >
+                                  <Pencil className="w-3 h-3" />
+                                  <span>Edit</span>
+                                </button>
+                                <button
+                                  type="button"
+                                  disabled={!record}
+                                  onClick={() => {
+                                    if (!record) return;
+                                    setDeleteConfirmTarget({
+                                      kind: 'student',
+                                      recordId: record.id,
+                                      name: student.name,
+                                      subLabel: `${student.className} · ${record.status} (${record.time})`
+                                    });
+                                  }}
+                                  className="px-2.5 py-1 bg-rose-50 hover:bg-rose-100 disabled:bg-slate-100 disabled:text-slate-400 disabled:border-slate-200 disabled:cursor-not-allowed text-rose-700 border border-rose-200 rounded-lg text-[11px] font-bold inline-flex items-center gap-1 transition-colors cursor-pointer"
+                                  title={record ? `Hapus absensi ${student.name}` : 'Belum ada data absensi hari ini'}
+                                >
+                                  <Trash2 className="w-3 h-3" />
+                                  <span>Hapus</span>
+                                </button>
+                              </div>
                             </td>
                           </tr>
                         );
@@ -622,15 +738,17 @@ export const StudentTeacherAttendanceMenu: React.FC<StudentTeacherAttendanceMenu
                   <thead className="bg-slate-50 border-b border-slate-200 text-[11px] font-bold text-slate-600 sticky top-0">
                     <tr>
                       <th className="py-2.5 px-4">Nama &amp; Jabatan</th>
+                      <th className="py-2.5 px-3">Foto Selfie</th>
                       <th className="py-2.5 px-3">Masuk</th>
                       <th className="py-2.5 px-3">Keluar</th>
-                      <th className="py-2.5 px-4 text-right">Status</th>
+                      <th className="py-2.5 px-3">Status</th>
+                      <th className="py-2.5 px-4 text-right">Aksi</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100 text-xs">
                     {filteredPersonnelRows.length === 0 ? (
                       <tr>
-                        <td colSpan={4} className="py-10 px-4 text-center text-slate-500">
+                        <td colSpan={6} className="py-10 px-4 text-center text-slate-500">
                           <p className="font-semibold text-slate-700">
                             Tidak ada data guru atau karyawan yang cocok.
                           </p>
@@ -657,14 +775,31 @@ export const StudentTeacherAttendanceMenu: React.FC<StudentTeacherAttendanceMenu
                             : statusText === 'Belum Absen'
                             ? 'text-slate-400'
                             : 'text-rose-700';
+                        const categoryLabel = person.category === 'guru' ? 'Guru' : 'Karyawan';
 
                         return (
                           <tr key={person.id} className="hover:bg-slate-50/80">
                             <td className="py-2.5 px-4">
                               <div className="font-semibold text-slate-900">{person.name}</div>
                               <div className="text-[11px] text-slate-500">
-                                {person.position} · {person.category === 'guru' ? 'Guru' : 'Karyawan'}
+                                {person.position} · {categoryLabel}
                               </div>
+                            </td>
+                            <td className="py-2.5 px-3">
+                              <TeacherSelfieThumbnails
+                                record={record}
+                                personName={person.name}
+                                size="sm"
+                                onPreview={(mode) =>
+                                  record &&
+                                  setPreviewSelfieTarget({
+                                    record,
+                                    roleLabel: person.position,
+                                    categoryLabel,
+                                    initialMode: mode
+                                  })
+                                }
+                              />
                             </td>
                             <td className="py-2.5 px-3 text-slate-700 tabular-nums whitespace-nowrap">
                               {record?.time || '—'}
@@ -672,7 +807,7 @@ export const StudentTeacherAttendanceMenu: React.FC<StudentTeacherAttendanceMenu
                             <td className="py-2.5 px-3 text-slate-700 tabular-nums whitespace-nowrap">
                               {record?.checkOutTime || '—'}
                             </td>
-                            <td className={`py-2.5 px-4 text-right font-bold whitespace-nowrap ${statusColor}`}>
+                            <td className={`py-2.5 px-3 font-bold whitespace-nowrap ${statusColor}`}>
                               {statusText === 'Hadir Tepat Waktu' ? (
                                 <span className="inline-flex items-center gap-1">
                                   <CheckCircle2 className="w-3.5 h-3.5" /> Tepat Waktu
@@ -680,6 +815,49 @@ export const StudentTeacherAttendanceMenu: React.FC<StudentTeacherAttendanceMenu
                               ) : (
                                 statusText
                               )}
+                            </td>
+                            <td className="py-2.5 px-4 text-right whitespace-nowrap">
+                              <div className="inline-flex items-center gap-1.5">
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    setEditTeacherForm({
+                                      teacherId: person.id,
+                                      teacherName: person.name,
+                                      position: person.position,
+                                      categoryLabel,
+                                      date: todayStr,
+                                      status: record?.status || 'Hadir Tepat Waktu',
+                                      time: record?.time?.slice(0, 5) || '07:15',
+                                      checkOutTime: record?.checkOutTime?.slice(0, 5) || '',
+                                      notes: record?.notes || ''
+                                    })
+                                  }
+                                  className="px-2.5 py-1 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-200 rounded-lg text-[11px] font-bold inline-flex items-center gap-1 transition-colors cursor-pointer"
+                                  title={`Edit absensi ${person.name}`}
+                                >
+                                  <Pencil className="w-3 h-3" />
+                                  <span>Edit</span>
+                                </button>
+                                <button
+                                  type="button"
+                                  disabled={!record}
+                                  onClick={() => {
+                                    if (!record) return;
+                                    setDeleteConfirmTarget({
+                                      kind: 'teacher',
+                                      recordId: record.id,
+                                      name: person.name,
+                                      subLabel: `${person.position} · ${record.status} (${record.time})`
+                                    });
+                                  }}
+                                  className="px-2.5 py-1 bg-rose-50 hover:bg-rose-100 disabled:bg-slate-100 disabled:text-slate-400 disabled:border-slate-200 disabled:cursor-not-allowed text-rose-700 border border-rose-200 rounded-lg text-[11px] font-bold inline-flex items-center gap-1 transition-colors cursor-pointer"
+                                  title={record ? `Hapus absensi ${person.name}` : 'Belum ada data absensi hari ini'}
+                                >
+                                  <Trash2 className="w-3 h-3" />
+                                  <span>Hapus</span>
+                                </button>
+                              </div>
                             </td>
                           </tr>
                         );
@@ -694,10 +872,378 @@ export const StudentTeacherAttendanceMenu: React.FC<StudentTeacherAttendanceMenu
       )}
 
       {/* SECTION 2: STUDENT ATTENDANCE (BARCODE CAMERA + MANUAL + CARDS) */}
-      {section === 'students' && <StudentAttendance />}
+      {section === 'students' && (
+        <div className="space-y-4">
+          <div className="flex items-center justify-between gap-3 bg-white border border-slate-200 rounded-2xl px-4 py-2.5">
+            <button
+              type="button"
+              onClick={() => setSection('overview')}
+              className="inline-flex items-center gap-2 px-3 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-800 rounded-xl text-xs font-bold transition-colors cursor-pointer whitespace-nowrap"
+            >
+              <ArrowLeft className="w-3.5 h-3.5 text-emerald-700" />
+              <span>Kembali ke Daftar Absensi Murid &amp; Guru</span>
+            </button>
+            <span className="text-xs text-slate-500 hidden sm:inline">
+              Mode Pencatatan &amp; Scan Barcode Murid
+            </span>
+          </div>
+          <StudentAttendance />
+        </div>
+      )}
 
       {/* SECTION 3: TEACHER & STAFF SELFIE ATTENDANCE + LEAVES + RECAP */}
-      {section === 'teachers' && <TeacherSelfieAttendance />}
+      {section === 'teachers' && (
+        <div className="space-y-4">
+          <div className="flex items-center justify-between gap-3 bg-white border border-slate-200 rounded-2xl px-4 py-2.5">
+            <button
+              type="button"
+              onClick={() => setSection('overview')}
+              className="inline-flex items-center gap-2 px-3 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-800 rounded-xl text-xs font-bold transition-colors cursor-pointer whitespace-nowrap"
+            >
+              <ArrowLeft className="w-3.5 h-3.5 text-emerald-700" />
+              <span>Kembali ke Daftar Absensi Murid &amp; Guru</span>
+            </button>
+            <span className="text-xs text-slate-500 hidden sm:inline">
+              Mode Selfie Masuk / Keluar &amp; Galeri Guru / Karyawan
+            </span>
+          </div>
+          <TeacherSelfieAttendance />
+        </div>
+      )}
+
+      <TeacherSelfiePreviewModal
+        target={previewSelfieTarget}
+        onClose={() => setPreviewSelfieTarget(null)}
+      />
+
+      {/* MODAL: EDIT ABSENSI MURID */}
+      {editStudentForm && (
+        <div
+          className="fixed inset-0 z-50 overflow-y-auto bg-slate-950/60 backdrop-blur-xs flex items-center justify-center p-4"
+          onClick={() => setEditStudentForm(null)}
+          role="dialog"
+          aria-modal="true"
+          aria-label="Edit Absensi Murid"
+        >
+          <div
+            className="bg-white rounded-3xl max-w-md w-full shadow-2xl border border-slate-200 overflow-hidden"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="p-4 bg-gradient-to-r from-emerald-600 to-teal-600 text-white flex items-center justify-between">
+              <div>
+                <h3 className="text-sm font-extrabold">Edit Absensi Murid</h3>
+                <p className="text-[11px] text-emerald-100">
+                  {editStudentForm.studentName} · {editStudentForm.className} · {editStudentForm.date}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setEditStudentForm(null)}
+                className="p-1.5 text-emerald-100 hover:text-white rounded-xl hover:bg-white/10 cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                updateStudentAttendanceRecord(editStudentForm.studentId, editStudentForm.date, {
+                  status: editStudentForm.status,
+                  time: editStudentForm.time,
+                  method: editStudentForm.method,
+                  notes: editStudentForm.notes
+                });
+                setSyncFeedback({
+                  ok: true,
+                  text: `Absensi ${editStudentForm.studentName} berhasil diperbarui (${editStudentForm.status}).`
+                });
+                setEditStudentForm(null);
+              }}
+              className="p-5 space-y-3.5 text-xs"
+            >
+              <div>
+                <label className="block font-bold text-slate-700 mb-1">Status Kehadiran</label>
+                <select
+                  value={editStudentForm.status}
+                  onChange={(e) =>
+                    setEditStudentForm({
+                      ...editStudentForm,
+                      status: e.target.value as AttendanceStatus
+                    })
+                  }
+                  className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl font-bold text-slate-800 focus:outline-emerald-600"
+                >
+                  <option value="Hadir">Hadir</option>
+                  <option value="Terlambat">Terlambat</option>
+                  <option value="Izin">Izin</option>
+                  <option value="Sakit">Sakit</option>
+                  <option value="Alpa">Alpa</option>
+                </select>
+              </div>
+
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block font-bold text-slate-700 mb-1">Jam Absensi</label>
+                  <input
+                    type="time"
+                    required
+                    value={editStudentForm.time}
+                    onChange={(e) =>
+                      setEditStudentForm({ ...editStudentForm, time: e.target.value })
+                    }
+                    className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl font-mono tabular-nums text-slate-800 focus:outline-emerald-600"
+                  />
+                </div>
+                <div>
+                  <label className="block font-bold text-slate-700 mb-1">Metode</label>
+                  <select
+                    value={editStudentForm.method}
+                    onChange={(e) =>
+                      setEditStudentForm({
+                        ...editStudentForm,
+                        method: e.target.value as StudentAttendanceRecord['method']
+                      })
+                    }
+                    className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl font-semibold text-slate-800 focus:outline-emerald-600"
+                  >
+                    <option value="Manual Guru">Manual Guru</option>
+                    <option value="Barcode Scan">Barcode Scan</option>
+                    <option value="Kartu Siswa">Kartu Siswa</option>
+                  </select>
+                </div>
+              </div>
+
+              <div>
+                <label className="block font-bold text-slate-700 mb-1">Catatan (Opsional)</label>
+                <input
+                  type="text"
+                  value={editStudentForm.notes}
+                  onChange={(e) =>
+                    setEditStudentForm({ ...editStudentForm, notes: e.target.value })
+                  }
+                  placeholder="Contoh: Dijemput lebih awal / Izin keluarga"
+                  className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-slate-800 focus:outline-emerald-600"
+                />
+              </div>
+
+              <div className="pt-3 border-t border-slate-100 flex items-center justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={() => setEditStudentForm(null)}
+                  className="px-4 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold rounded-xl cursor-pointer"
+                >
+                  Kembali
+                </button>
+                <button
+                  type="submit"
+                  className="px-4 py-2 bg-emerald-700 hover:bg-emerald-800 text-white font-bold rounded-xl inline-flex items-center gap-1.5 cursor-pointer"
+                >
+                  <Check className="w-3.5 h-3.5" />
+                  <span>Simpan Perubahan</span>
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* MODAL: EDIT ABSENSI GURU & KARYAWAN */}
+      {editTeacherForm && (
+        <div
+          className="fixed inset-0 z-50 overflow-y-auto bg-slate-950/60 backdrop-blur-xs flex items-center justify-center p-4"
+          onClick={() => setEditTeacherForm(null)}
+          role="dialog"
+          aria-modal="true"
+          aria-label="Edit Absensi Guru dan Karyawan"
+        >
+          <div
+            className="bg-white rounded-3xl max-w-md w-full shadow-2xl border border-slate-200 overflow-hidden"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="p-4 bg-gradient-to-r from-emerald-600 to-teal-600 text-white flex items-center justify-between">
+              <div>
+                <h3 className="text-sm font-extrabold">
+                  Edit Absensi {editTeacherForm.categoryLabel}
+                </h3>
+                <p className="text-[11px] text-emerald-100">
+                  {editTeacherForm.teacherName} · {editTeacherForm.position} · {editTeacherForm.date}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setEditTeacherForm(null)}
+                className="p-1.5 text-emerald-100 hover:text-white rounded-xl hover:bg-white/10 cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                updateTeacherAttendanceEntry(editTeacherForm.teacherId, editTeacherForm.date, {
+                  status: editTeacherForm.status,
+                  time: editTeacherForm.time,
+                  checkOutTime: editTeacherForm.checkOutTime,
+                  notes: editTeacherForm.notes
+                });
+                setSyncFeedback({
+                  ok: true,
+                  text: `Absensi ${editTeacherForm.teacherName} berhasil diperbarui (${editTeacherForm.status}).`
+                });
+                setEditTeacherForm(null);
+              }}
+              className="p-5 space-y-3.5 text-xs"
+            >
+              <div>
+                <label className="block font-bold text-slate-700 mb-1">Status Kehadiran</label>
+                <select
+                  value={editTeacherForm.status}
+                  onChange={(e) =>
+                    setEditTeacherForm({
+                      ...editTeacherForm,
+                      status: e.target.value as TeacherAttendanceRecord['status']
+                    })
+                  }
+                  className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl font-bold text-slate-800 focus:outline-emerald-600"
+                >
+                  <option value="Hadir Tepat Waktu">Hadir Tepat Waktu</option>
+                  <option value="Terlambat">Terlambat</option>
+                  <option value="Izin">Izin</option>
+                  <option value="Sakit">Sakit</option>
+                  <option value="Cuti">Cuti</option>
+                </select>
+              </div>
+
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block font-bold text-slate-700 mb-1">Jam Masuk</label>
+                  <input
+                    type="time"
+                    required
+                    value={editTeacherForm.time}
+                    onChange={(e) =>
+                      setEditTeacherForm({ ...editTeacherForm, time: e.target.value })
+                    }
+                    className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl font-mono tabular-nums text-slate-800 focus:outline-emerald-600"
+                  />
+                </div>
+                <div>
+                  <label className="block font-bold text-slate-700 mb-1">
+                    Jam Keluar (Opsional)
+                  </label>
+                  <input
+                    type="time"
+                    value={editTeacherForm.checkOutTime}
+                    onChange={(e) =>
+                      setEditTeacherForm({ ...editTeacherForm, checkOutTime: e.target.value })
+                    }
+                    className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl font-mono tabular-nums text-slate-800 focus:outline-emerald-600"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label className="block font-bold text-slate-700 mb-1">Catatan Tugas / Keterangan</label>
+                <input
+                  type="text"
+                  value={editTeacherForm.notes}
+                  onChange={(e) =>
+                    setEditTeacherForm({ ...editTeacherForm, notes: e.target.value })
+                  }
+                  placeholder="Contoh: Piket pagi / Rapat wali murid"
+                  className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-slate-800 focus:outline-emerald-600"
+                />
+              </div>
+
+              <div className="pt-3 border-t border-slate-100 flex items-center justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={() => setEditTeacherForm(null)}
+                  className="px-4 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold rounded-xl cursor-pointer"
+                >
+                  Kembali
+                </button>
+                <button
+                  type="submit"
+                  className="px-4 py-2 bg-emerald-700 hover:bg-emerald-800 text-white font-bold rounded-xl inline-flex items-center gap-1.5 cursor-pointer"
+                >
+                  <Check className="w-3.5 h-3.5" />
+                  <span>Simpan Perubahan</span>
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* MODAL: KONFIRMASI HAPUS ABSENSI */}
+      {deleteConfirmTarget && (
+        <div
+          className="fixed inset-0 z-50 overflow-y-auto bg-slate-950/60 backdrop-blur-xs flex items-center justify-center p-4"
+          onClick={() => setDeleteConfirmTarget(null)}
+          role="dialog"
+          aria-modal="true"
+          aria-label="Konfirmasi Hapus Data Absensi"
+        >
+          <div
+            className="bg-white rounded-3xl max-w-sm w-full shadow-2xl border border-slate-200 overflow-hidden"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="p-4 bg-rose-700 text-white flex items-center justify-between">
+              <div className="flex items-center gap-2">
+                <Trash2 className="w-4 h-4" />
+                <h3 className="text-sm font-extrabold">Hapus Catatan Absensi</h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => setDeleteConfirmTarget(null)}
+                className="p-1 text-rose-100 hover:text-white rounded-lg hover:bg-white/10 cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <div className="p-5 space-y-3 text-xs">
+              <p className="text-slate-700 leading-relaxed">
+                Hapus catatan absensi hari ini untuk{' '}
+                <strong className="text-slate-900">{deleteConfirmTarget.name}</strong>?
+              </p>
+              <div className="p-3 rounded-xl bg-slate-50 border border-slate-200 text-[11px] text-slate-600">
+                {deleteConfirmTarget.subLabel}
+              </div>
+              <div className="pt-2 flex items-center justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={() => setDeleteConfirmTarget(null)}
+                  className="px-4 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold rounded-xl cursor-pointer"
+                >
+                  Kembali
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (deleteConfirmTarget.kind === 'student') {
+                      deleteStudentAttendanceRecord(deleteConfirmTarget.recordId);
+                    } else {
+                      deleteTeacherAttendanceRecord(deleteConfirmTarget.recordId);
+                    }
+                    setSyncFeedback({
+                      ok: true,
+                      text: `Catatan absensi ${deleteConfirmTarget.name} berhasil dihapus.`
+                    });
+                    setDeleteConfirmTarget(null);
+                  }}
+                  className="px-4 py-2 bg-rose-600 hover:bg-rose-700 text-white font-bold rounded-xl inline-flex items-center gap-1.5 cursor-pointer"
+                >
+                  <Trash2 className="w-3.5 h-3.5" />
+                  <span>Ya, Hapus</span>
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 };

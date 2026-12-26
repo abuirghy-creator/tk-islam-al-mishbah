@@ -348,7 +348,7 @@ export const AndroidBarcodeCamera: React.FC<AndroidBarcodeCameraProps> = ({
   return (
     <div className="space-y-3">
       {/* Live Camera Viewport */}
-      <div className="relative rounded-2xl overflow-hidden bg-slate-950 border-2 border-emerald-500/40 shadow-inner min-h-[260px] sm:min-h-[300px] flex items-center justify-center">
+      <div className="relative rounded-2xl overflow-hidden bg-emerald-950 border-2 border-emerald-600/60 shadow-inner min-h-[260px] sm:min-h-[300px] flex items-center justify-center">
         {/* Video container managed by html5-qrcode */}
         <div
           id={scannerElementId}
@@ -367,7 +367,7 @@ export const AndroidBarcodeCamera: React.FC<AndroidBarcodeCameraProps> = ({
                 ? 'bg-amber-950/85 text-amber-200 border-amber-400/50'
                 : status === 'error'
                 ? 'bg-rose-950/85 text-rose-200 border-rose-400/50'
-                : 'bg-slate-900/85 text-slate-200 border-slate-600/50'
+                : 'bg-emerald-950/85 text-emerald-100 border-emerald-600/50'
             }`}
           >
             {status === 'scanning' && (
@@ -384,7 +384,7 @@ export const AndroidBarcodeCamera: React.FC<AndroidBarcodeCameraProps> = ({
             </span>
           </div>
 
-          <div className="text-[11px] font-bold px-2.5 py-1 rounded-full bg-slate-950/80 text-emerald-200 border border-emerald-500/40 backdrop-blur-md">
+          <div className="text-[11px] font-bold px-2.5 py-1 rounded-full bg-emerald-950/85 text-emerald-200 border border-emerald-500/40 backdrop-blur-md">
             {studentsCount} Santri Terdaftar
           </div>
         </div>
@@ -416,12 +416,12 @@ export const AndroidBarcodeCamera: React.FC<AndroidBarcodeCameraProps> = ({
 
         {/* Connecting Overlay */}
         {status === 'connecting' && (
-          <div className="absolute inset-0 bg-slate-950/80 backdrop-blur-xs flex flex-col items-center justify-center p-6 text-center text-white z-20">
+          <div className="absolute inset-0 bg-emerald-950/85 backdrop-blur-xs flex flex-col items-center justify-center p-6 text-center text-white z-20">
             <RefreshCw className="w-10 h-10 text-emerald-400 animate-spin mb-3" />
             <div className="text-sm font-bold text-emerald-100">
               Mengaktifkan Kamera Belakang Android...
             </div>
-            <div className="text-[11px] text-slate-300 mt-1 max-w-xs">
+            <div className="text-[11px] text-emerald-200/80 mt-1 max-w-xs">
               Jika muncul pop-up izin kamera di HP Anda, silakan pilih &quot;Izinkan / Allow&quot;.
             </div>
           </div>
@@ -429,7 +429,7 @@ export const AndroidBarcodeCamera: React.FC<AndroidBarcodeCameraProps> = ({
 
         {/* Paused Overlay */}
         {status === 'paused' && (
-          <div className="absolute inset-0 bg-slate-950/75 backdrop-blur-xs flex flex-col items-center justify-center p-6 text-center text-white z-20">
+          <div className="absolute inset-0 bg-emerald-950/80 backdrop-blur-xs flex flex-col items-center justify-center p-6 text-center text-white z-20">
             <Pause className="w-10 h-10 text-amber-300 mb-2" />
             <div className="text-sm font-bold text-amber-100">Kamera Scanner Dijeda</div>
             <button
@@ -444,12 +444,12 @@ export const AndroidBarcodeCamera: React.FC<AndroidBarcodeCameraProps> = ({
 
         {/* Error / Permission Denied Fallback Overlay */}
         {status === 'error' && (
-          <div className="absolute inset-0 bg-slate-950/92 flex flex-col items-center justify-center p-5 text-center text-white z-20">
+          <div className="absolute inset-0 bg-emerald-950/95 flex flex-col items-center justify-center p-5 text-center text-white z-20">
             <div className="w-12 h-12 rounded-2xl bg-rose-500/20 border border-rose-400/40 flex items-center justify-center mb-3">
               <AlertTriangle className="w-6 h-6 text-rose-300" />
             </div>
             <div className="text-sm font-extrabold text-white">Kamera Belum Terhubung</div>
-            <p className="text-[11px] text-slate-300 mt-1.5 max-w-sm leading-relaxed">
+            <p className="text-[11px] text-emerald-100/85 mt-1.5 max-w-sm leading-relaxed">
               {errorMessage}
             </p>
             <div className="flex flex-wrap items-center justify-center gap-2 mt-4">
@@ -464,7 +464,7 @@ export const AndroidBarcodeCamera: React.FC<AndroidBarcodeCameraProps> = ({
                 <button
                   type="button"
                   onClick={onSwitchToManual}
-                  className="px-3.5 py-2 bg-amber-500 hover:bg-amber-400 text-slate-950 text-xs font-bold rounded-xl flex items-center gap-1.5 cursor-pointer"
+                  className="px-3.5 py-2 bg-amber-400 hover:bg-amber-300 text-emerald-950 text-xs font-bold rounded-xl flex items-center gap-1.5 cursor-pointer"
                 >
                   <ClipboardEdit className="w-3.5 h-3.5" /> Pakai Absen Manual
                 </button>
@@ -475,9 +475,9 @@ export const AndroidBarcodeCamera: React.FC<AndroidBarcodeCameraProps> = ({
       </div>
 
       {/* Camera Hardware Controls Bar */}
-      <div className="flex flex-wrap items-center justify-between gap-2 bg-slate-900 text-slate-100 rounded-xl px-3 py-2 border border-slate-800">
-        <div className="text-[11px] text-slate-300 flex items-center gap-2">
-          <Camera className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+      <div className="flex flex-wrap items-center justify-between gap-2 bg-emerald-900 text-emerald-50 rounded-xl px-3 py-2 border border-emerald-700">
+        <div className="text-[11px] text-emerald-100 flex items-center gap-2">
+          <Camera className="w-3.5 h-3.5 text-amber-300 shrink-0" />
           <span>
             Arahkan QR Code / Barcode kartu santri ke kotak hijau di tengah layar.
           </span>
@@ -490,8 +490,8 @@ export const AndroidBarcodeCamera: React.FC<AndroidBarcodeCameraProps> = ({
               onClick={handleToggleTorch}
               className={`px-2.5 py-1.5 rounded-lg text-[11px] font-bold flex items-center gap-1 transition-colors cursor-pointer ${
                 torchOn
-                  ? 'bg-amber-400 text-slate-950'
-                  : 'bg-slate-800 hover:bg-slate-700 text-slate-200'
+                  ? 'bg-amber-400 text-emerald-950'
+                  : 'bg-emerald-800 hover:bg-emerald-700 text-emerald-50 border border-emerald-600/60'
               }`}
               title="Nyalakan / matikan lampu flash kamera"
             >
@@ -504,10 +504,10 @@ export const AndroidBarcodeCamera: React.FC<AndroidBarcodeCameraProps> = ({
             type="button"
             onClick={handleSwitchCamera}
             disabled={status === 'connecting'}
-            className="px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 disabled:opacity-50 text-slate-200 text-[11px] font-bold flex items-center gap-1 transition-colors cursor-pointer"
+            className="px-2.5 py-1.5 rounded-lg bg-emerald-800 hover:bg-emerald-700 border border-emerald-600/60 disabled:opacity-50 text-emerald-50 text-[11px] font-bold flex items-center gap-1 transition-colors cursor-pointer"
             title="Ganti kamera belakang / depan"
           >
-            <SwitchCamera className="w-3.5 h-3.5 text-sky-400" />
+            <SwitchCamera className="w-3.5 h-3.5 text-amber-300" />
             <span>{facingMode === 'environment' ? 'Kamera Depan' : 'Kamera Belakang'}</span>
           </button>
 
@@ -515,11 +515,11 @@ export const AndroidBarcodeCamera: React.FC<AndroidBarcodeCameraProps> = ({
             <button
               type="button"
               onClick={handleTogglePause}
-              className="px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 text-[11px] font-bold flex items-center gap-1 transition-colors cursor-pointer"
+              className="px-2.5 py-1.5 rounded-lg bg-emerald-800 hover:bg-emerald-700 border border-emerald-600/60 text-emerald-50 text-[11px] font-bold flex items-center gap-1 transition-colors cursor-pointer"
             >
               {status === 'paused' ? (
                 <>
-                  <Play className="w-3.5 h-3.5 text-emerald-400" /> Lanjut
+                  <Play className="w-3.5 h-3.5 text-emerald-300" /> Lanjut
                 </>
               ) : (
                 <>
@@ -532,7 +532,7 @@ export const AndroidBarcodeCamera: React.FC<AndroidBarcodeCameraProps> = ({
           <button
             type="button"
             onClick={handleRetryConnect}
-            className="px-2.5 py-1.5 rounded-lg bg-emerald-700 hover:bg-emerald-600 text-white text-[11px] font-bold flex items-center gap-1 transition-colors cursor-pointer"
+            className="px-2.5 py-1.5 rounded-lg bg-amber-400 hover:bg-amber-300 text-emerald-950 text-[11px] font-extrabold flex items-center gap-1 transition-colors cursor-pointer"
             title="Segarkan koneksi kamera"
           >
             <RefreshCw className={`w-3.5 h-3.5 ${status === 'connecting' ? 'animate-spin' : ''}`} />

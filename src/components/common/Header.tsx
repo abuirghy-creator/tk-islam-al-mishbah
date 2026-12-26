@@ -3,6 +3,7 @@ import { useApp } from '../../context/AppContext';
 import { SCHOOL_ASSETS } from '../../assets/images';
 import { Bell, LogOut, ShieldCheck, ChevronDown, Clock, MapPin, Sparkles, School, Camera, KeyRound, Eye, EyeOff, X, Check, ShieldAlert, Rocket, RefreshCw, Share2, CheckCircle2, Wifi } from 'lucide-react';
 import { PhotoUploadModal } from './PhotoUploadModal';
+import { PWAInstallHeaderButton } from './PWAInstallSection';
 
 interface HeaderProps {
   onOpenNotifications: () => void;
@@ -10,6 +11,7 @@ interface HeaderProps {
   onNavigateToProfile?: () => void;
   onOpenPublishModal?: () => void;
   onOpenShareModal?: () => void;
+  onOpenRealtimeMenu?: () => void;
 }
 
 export const Header: React.FC<HeaderProps> = ({
@@ -17,7 +19,8 @@ export const Header: React.FC<HeaderProps> = ({
   onOpenLoginModal,
   onNavigateToProfile,
   onOpenPublishModal,
-  onOpenShareModal
+  onOpenShareModal,
+  onOpenRealtimeMenu
 }) => {
   const {
     currentUser,
@@ -34,10 +37,12 @@ export const Header: React.FC<HeaderProps> = ({
     autoSaveStatus,
     serverReachable,
     realtimeConnected,
+    isActivatingRealtime,
     connectedClientsCount,
     lastSyncedEvent,
     lastActionLabel,
-    databaseSyncInfo
+    databaseSyncInfo,
+    activateRealtimePortal
   } = useApp();
   const [showUserDropdown, setShowUserDropdown] = useState(false);
   const [isMyPhotoModalOpen, setIsMyPhotoModalOpen] = useState(false);
@@ -91,7 +96,7 @@ export const Header: React.FC<HeaderProps> = ({
   return (
     <header className="sticky top-0 z-40 bg-white border-b border-emerald-100 shadow-xs">
       {/* Top Islamic Banner Bar */}
-      <div className="bg-gradient-to-r from-emerald-800 via-emerald-700 to-teal-800 text-white text-xs py-1.5 px-4 sm:px-6 flex flex-wrap justify-between items-center gap-2">
+      <div className="bg-gradient-to-r from-emerald-600 via-emerald-600 to-teal-600 text-white text-xs py-1.5 px-4 sm:px-6 flex flex-wrap justify-between items-center gap-2">
         <div className="flex items-center gap-2">
           <span className="flex h-2 w-2 relative">
             <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-300 opacity-75"></span>
@@ -160,84 +165,68 @@ export const Header: React.FC<HeaderProps> = ({
 
         {/* Right Action & User Profile */}
         <div className="flex items-center gap-2 sm:gap-3">
-          {/* Auto-Save & Real-Time Sync Status Button (Non-Ortu Only) */}
-          {onOpenPublishModal && currentUser.role !== 'ortu' && (
-            <button
-              type="button"
-              onClick={onOpenPublishModal}
-              className={`relative px-2.5 sm:px-3.5 py-2 rounded-xl text-xs font-extrabold flex items-center gap-1.5 border transition-all cursor-pointer ${
-                hasRemoteUpdate || autoSaveStatus === 'saving'
-                  ? 'bg-sky-600 hover:bg-sky-700 text-white border-sky-700 shadow-sm'
-                  : autoSaveStatus === 'offline' || (hasPendingChanges && !serverReachable)
-                  ? 'bg-amber-500 hover:bg-amber-600 text-slate-950 border-amber-400 shadow-sm'
-                  : 'bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border-emerald-200'
-              }`}
-              title={
-                databaseSyncInfo.supabaseStatus !== 'connected'
-                  ? `Auto-save lokal aktif • Database Supabase perlu aktivasi tabel/izin (${databaseSyncInfo.supabaseStatus}). Klik untuk sinkronkan.`
-                  : lastSyncedEvent
-                  ? `Tersinkron ke Database Supabase • Update terakhir: ${lastSyncedEvent.actionLabel} oleh ${lastSyncedEvent.savedBy}`
-                  : 'Tersinkron Otomatis ke Database Supabase & Real-Time Portal'
+          {/* Universal Real-Time Portal Online / Activate Button (All Users: Pemilik, Guru, Karyawan, Wali Murid) */}
+          <button
+            type="button"
+            onClick={() => {
+              if (!realtimeConnected) {
+                void activateRealtimePortal();
               }
-            >
-              {hasRemoteUpdate || autoSaveStatus === 'saving' ? (
-                <RefreshCw className="w-4 h-4 animate-spin" />
-              ) : autoSaveStatus === 'offline' ? (
-                <Rocket className="w-4 h-4" />
-              ) : realtimeConnected ? (
-                <Wifi className="w-4 h-4 text-emerald-600" />
-              ) : (
-                <CheckCircle2 className="w-4 h-4 text-emerald-600" />
-              )}
-              <span className="hidden sm:inline">
-                {autoSaveStatus === 'saving'
-                  ? 'Menyinkronkan...'
-                  : hasRemoteUpdate
-                  ? `Menyinkronkan v${publishMeta.publishedVersion}`
-                  : autoSaveStatus === 'offline'
-                  ? 'Tersimpan Lokal'
-                  : databaseSyncInfo.supabaseStatus === 'connected'
-                  ? `Auto-Save DB${
-                      publishMeta.publishedVersion > 0
-                        ? ` • v${publishMeta.publishedVersion}`
-                        : localPublishedVersion > 0
-                        ? ` • v${localPublishedVersion}`
-                        : ''
-                    }`
-                  : realtimeConnected
-                  ? `Real-Time Live${
-                      publishMeta.publishedVersion > 0
-                        ? ` • v${publishMeta.publishedVersion}`
-                        : localPublishedVersion > 0
-                        ? ` • v${localPublishedVersion}`
-                        : ''
-                    }`
-                  : publishMeta.publishedVersion > 0
-                  ? `Tersimpan Otomatis • v${publishMeta.publishedVersion}`
-                  : localPublishedVersion > 0
-                  ? `Tersimpan Otomatis • v${localPublishedVersion}`
-                  : 'Tersimpan Otomatis'}
-              </span>
-            </button>
-          )}
-
-          {/* Read-only Real-Time Sync Indicator for Ortu */}
-          {currentUser.role === 'ortu' && (
-            <div
-              className="px-2.5 sm:px-3 py-2 rounded-xl text-xs font-bold flex items-center gap-1.5 border bg-emerald-50 text-emerald-800 border-emerald-200"
-              title={
-                lastSyncedEvent
-                  ? `Pembaruan real-time terakhir: ${lastSyncedEvent.actionLabel}`
-                  : 'Data sekolah tersinkronisasi otomatis secara real-time'
+              if (onOpenRealtimeMenu) {
+                onOpenRealtimeMenu();
+              } else if (onOpenPublishModal && currentUser.role !== 'ortu') {
+                onOpenPublishModal();
               }
-            >
-              <Wifi className={`w-3.5 h-3.5 ${realtimeConnected ? 'text-emerald-600' : 'text-amber-600'}`} />
-              <span className="hidden sm:inline">
-                {realtimeConnected ? 'Real-Time' : 'Sinkron'}
-                {publishMeta.publishedVersion > 0 ? ` • v${publishMeta.publishedVersion}` : ''}
-              </span>
-            </div>
-          )}
+            }}
+            disabled={isActivatingRealtime}
+            className={`relative px-2.5 sm:px-3.5 py-2 rounded-xl text-xs font-extrabold flex items-center gap-1.5 border transition-all cursor-pointer ${
+              isActivatingRealtime || hasRemoteUpdate || autoSaveStatus === 'saving'
+                ? 'bg-sky-600 hover:bg-sky-700 text-white border-sky-700 shadow-sm'
+                : !realtimeConnected || autoSaveStatus === 'offline' || (hasPendingChanges && !serverReachable)
+                ? 'bg-amber-400 hover:bg-amber-300 text-slate-950 border-amber-400 shadow-sm'
+                : 'bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border-emerald-200'
+            }`}
+            title={
+              realtimeConnected
+                ? lastSyncedEvent
+                  ? `Koneksi Real-Time Portal ONLINE • Update terakhir: ${lastSyncedEvent.actionLabel} oleh ${lastSyncedEvent.savedBy}. Klik untuk buka menu Real-Time.`
+                  : 'Koneksi Real-Time Portal ONLINE untuk semua pengguna. Klik untuk kelola koneksi.'
+                : 'Klik untuk mengaktifkan / mengonlinekan Koneksi Real-Time Portal'
+            }
+          >
+            {isActivatingRealtime || hasRemoteUpdate || autoSaveStatus === 'saving' ? (
+              <RefreshCw className="w-4 h-4 animate-spin" />
+            ) : realtimeConnected ? (
+              <Wifi className="w-4 h-4 text-emerald-600" />
+            ) : (
+              <Wifi className="w-4 h-4 text-amber-900" />
+            )}
+            <span className="hidden sm:inline">
+              {isActivatingRealtime
+                ? 'Mengonlinekan...'
+                : autoSaveStatus === 'saving'
+                ? 'Menyinkronkan...'
+                : hasRemoteUpdate
+                ? `Sinkron v${publishMeta.publishedVersion}`
+                : !realtimeConnected
+                ? 'Onlinekan Real-Time'
+                : databaseSyncInfo.supabaseStatus === 'connected'
+                ? `Real-Time Online${
+                    publishMeta.publishedVersion > 0
+                      ? ` • v${publishMeta.publishedVersion}`
+                      : localPublishedVersion > 0
+                      ? ` • v${localPublishedVersion}`
+                      : ''
+                  }`
+                : `Real-Time Online${
+                    publishMeta.publishedVersion > 0
+                      ? ` • v${publishMeta.publishedVersion}`
+                      : localPublishedVersion > 0
+                      ? ` • v${localPublishedVersion}`
+                      : ''
+                  }`}
+            </span>
+          </button>
 
           {/* Share Portal Links Button (Guru, Karyawan, Ortu) */}
           {onOpenShareModal && currentUser.role !== 'ortu' && (
@@ -251,6 +240,9 @@ export const Header: React.FC<HeaderProps> = ({
               <span className="hidden md:inline">Link Portal</span>
             </button>
           )}
+
+          {/* Desktop Windows 7+ & Mobile PWA Install Button */}
+          <PWAInstallHeaderButton />
 
           {/* Notification Bell */}
           <button
@@ -341,6 +333,32 @@ export const Header: React.FC<HeaderProps> = ({
                       {canEditSchoolData ? 'Profil & Logo Sekolah' : 'Lihat Profil Sekolah'}
                     </button>
                   )}
+                  {onOpenRealtimeMenu && (
+                    <button
+                      onClick={() => {
+                        setShowUserDropdown(false);
+                        if (!realtimeConnected) {
+                          void activateRealtimePortal();
+                        }
+                        onOpenRealtimeMenu();
+                      }}
+                      className="w-full text-left px-3 py-2 text-xs font-bold text-emerald-800 hover:bg-emerald-50 rounded-xl flex items-center justify-between gap-2 cursor-pointer transition-colors"
+                    >
+                      <span className="flex items-center gap-2">
+                        <Wifi className={`w-4 h-4 ${realtimeConnected ? 'text-emerald-600' : 'text-amber-600'}`} />
+                        <span>Koneksi Real-Time Portal</span>
+                      </span>
+                      <span
+                        className={`px-1.5 py-0.5 text-[9px] font-black rounded ${
+                          realtimeConnected
+                            ? 'bg-emerald-100 text-emerald-800'
+                            : 'bg-amber-200 text-amber-950'
+                        }`}
+                      >
+                        {realtimeConnected ? 'ONLINE' : 'Aktifkan'}
+                      </span>
+                    </button>
+                  )}
                   {onOpenPublishModal && currentUser.role !== 'ortu' && (
                     <button
                       onClick={() => {
@@ -424,12 +442,12 @@ export const Header: React.FC<HeaderProps> = ({
       {isPasswordModalOpen && (
         <div className="fixed inset-0 z-50 overflow-y-auto bg-black/60 backdrop-blur-xs flex items-center justify-center p-4">
           <div className="bg-white rounded-3xl max-w-md w-full shadow-2xl border border-slate-200 overflow-hidden animate-in zoom-in-95 duration-150">
-            <div className="p-5 bg-gradient-to-r from-emerald-800 to-teal-800 text-white flex items-center justify-between">
+            <div className="p-5 bg-gradient-to-r from-emerald-600 to-teal-600 text-white flex items-center justify-between">
               <div className="flex items-center gap-2">
                 <KeyRound className="w-5 h-5 text-amber-300" />
                 <div>
                   <h3 className="font-bold text-sm">Ubah Kata Sandi Akun</h3>
-                  <p className="text-[11px] text-emerald-200 font-mono">@{currentUser.username}</p>
+                  <p className="text-[11px] text-emerald-100 font-mono">@{currentUser.username}</p>
                 </div>
               </div>
               <button

@@ -25,7 +25,9 @@ import {
   AppSnapshot,
   AutoSaveStatus,
   RealtimeSyncEvent,
-  DatabaseSyncInfo
+  RealtimeTransportMode,
+  DatabaseSyncInfo,
+  ShareSettingsConfig
 } from '../types';
 import { SCHOOL_ASSETS } from '../assets/images';
 import {
@@ -60,6 +62,11 @@ import {
   isCheckOutEarly,
   normalizeWorkSchedule
 } from '../utils/workSchedule';
+import {
+  DEFAULT_SHARE_SETTINGS,
+  normalizeShareSettings
+} from '../utils/whatsappShare';
+import { preloadSchoolLogoForPdf } from '../services/pdfService';
 
 export const INITIAL_SCHOOL_PROFILE: SchoolProfile = {
   name: 'TK ISLAM AL MISHBAH',
@@ -72,6 +79,7 @@ export const INITIAL_SCHOOL_PROFILE: SchoolProfile = {
   principalName: 'Hj. Siti Khadijah, M.Pd.I',
   foundationName: 'Yayasan Pendidikan Islam Al Mishbah',
   workSchedule: DEFAULT_WORK_SCHEDULE,
+  shareSettings: DEFAULT_SHARE_SETTINGS,
   schoolCoordinates: {
     lat: -6.531200,
     lng: 106.799800,
@@ -97,8 +105,9 @@ interface AppContextType {
   notifications: AppNotification[];
   schoolProfile: SchoolProfile;
 
-  // School Profile
+  // School Profile & Share Settings
   updateSchoolProfile: (profile: Partial<SchoolProfile>) => void;
+  updateShareSettings: (settings: Partial<ShareSettingsConfig>) => void;
 
   // Permissions & Authority
   isAccountOwner: boolean;
@@ -118,7 +127,13 @@ interface AppContextType {
   logout: () => void;
   updateUserAvatar: (userId: string, newAvatarUrl: string) => void;
   changeOwnPassword: (oldPassword: string, newPassword: string) => { success: boolean; message: string };
-  updateUserCredentials: (userId: string, username: string, password?: string) => { success: boolean; message: string };
+  updateUserCredentials: (
+    userId: string,
+    username: string,
+    password?: string,
+    displayName?: string
+  ) => { success: boolean; message: string };
+  deleteUserAccount: (userId: string) => { success: boolean; message: string };
   getUserForTeacher: (teacherId: string) => User | undefined;
   getUserForStaff: (staffId: string) => User | undefined;
   getUserForStudent: (studentId: string) => User | undefined;
@@ -168,6 +183,36 @@ interface AppContextType {
     record: Omit<StudentAttendanceRecord, 'id' | 'date' | 'time'>
   ) => { success: boolean; message: string; record?: StudentAttendanceRecord };
   batchUpdateStudentAttendance: (records: StudentAttendanceRecord[]) => void;
+  updateStudentAttendanceRecord: (
+    studentId: string,
+    date: string,
+    updates: {
+      status: StudentAttendanceRecord['status'];
+      time?: string;
+      method?: StudentAttendanceRecord['method'];
+      notes?: string;
+    }
+  ) => void;
+  deleteStudentAttendanceRecord: (recordId: string) => void;
+  updateTeacherAttendanceEntry: (
+    teacherId: string,
+    date: string,
+    updates: {
+      recordId?: string;
+      status: TeacherAttendanceRecord['status'];
+      time?: string;
+      checkOutTime?: string;
+      notes?: string;
+      checkOutNotes?: string;
+      selfieUrl?: string;
+      checkOutSelfieUrl?: string;
+    }
+  ) => void;
+  deleteTeacherAttendanceRecord: (recordId: string) => void;
+  bulkDeleteTeacherAttendanceGallery: (
+    recordIds: string[],
+    scope: 'photos-only' | 'full-record'
+  ) => void;
 
   // Halaqoh
   halaqohGroups: HalaqohGroupInfo[];
@@ -175,8 +220,11 @@ interface AppContextType {
   batchAssignHalaqoh: (studentIds: string[], halaqohGroup: string) => void;
   addHalaqohGroup: (group: Omit<HalaqohGroupInfo, 'id'>) => void;
   updateHalaqohGroup: (group: HalaqohGroupInfo) => void;
-  addHalaqohAssessment: (assessment: Omit<HalaqohAssessment, 'id' | 'date'>) => void;
+  deleteHalaqohGroup: (groupId: string) => void;
+  addHalaqohAssessment: (assessment: Omit<HalaqohAssessment, 'id' | 'date'> & { date?: string }) => void;
   updateHalaqohAssessment: (assessment: HalaqohAssessment) => void;
+  deleteHalaqohAssessment: (assessmentId: string) => void;
+  deleteHalaqohAssessmentsBatch: (assessmentIds: string[]) => void;
 
   // Leave & Permits (Perizinan Guru & Karyawan - ACC Kepala Sekolah)
   leaveRequests: LeaveRequest[];
@@ -187,8 +235,29 @@ interface AppContextType {
   rejectLeaveRequest: (leaveId: string, reviewNotes?: string) => void;
   deleteLeaveRequest: (leaveId: string) => void;
 
-  // SPP
-  paySppInvoice: (invoiceId: string, method: SppInvoice['paymentMethod'], ref?: string) => void;
+  // SPP & Pembayaran Kegiatan
+  addSppInvoice: (invoice: Omit<SppInvoice, 'id'> & { id?: string }) => SppInvoice | null;
+  updateSppInvoice: (invoice: SppInvoice) => void;
+  deleteSppInvoice: (invoiceId: string) => void;
+  deleteSppInvoicesBatch: (invoiceIds: string[]) => void;
+  paySppInvoice: (
+    invoiceId: string,
+    method: SppInvoice['paymentMethod'],
+    ref?: string,
+    proof?: { url: string; fileName: string; fileType: string }
+  ) => void;
+  uploadSppPaymentProof: (
+    invoiceId: string,
+    proof: {
+      url: string;
+      fileName: string;
+      fileType: string;
+      paymentMethod?: SppInvoice['paymentMethod'];
+      markAsStatus?: SppInvoice['status'];
+      transactionRef?: string;
+    }
+  ) => void;
+  removeSppPaymentProof: (invoiceId: string) => void;
   verifySppInvoice: (invoiceId: string) => void;
 
   // Chat
@@ -196,9 +265,12 @@ interface AppContextType {
 
   // Announcements
   addAnnouncement: (announcement: Omit<Announcement, 'id' | 'date'>) => void;
+  updateAnnouncement: (id: string, updates: Partial<Omit<Announcement, 'id'>>) => void;
+  deleteAnnouncement: (id: string) => void;
 
   // Gallery
   addGalleryItem: (item: Omit<GalleryItem, 'id' | 'date'>) => void;
+  deleteGalleryItem: (itemId: string) => void;
 
   // Notifications
   addNotification: (notif: Omit<AppNotification, 'id' | 'timestamp' | 'read'>) => void;
@@ -226,9 +298,20 @@ interface AppContextType {
   lastAutoSavedAt: string | null;
   lastActionLabel: string | null;
   realtimeConnected: boolean;
+  realtimeEnabled: boolean;
+  realtimeTransport: RealtimeTransportMode;
+  isActivatingRealtime: boolean;
+  lastRealtimeActivatedAt: string | null;
   connectedClientsCount: number;
   lastSyncedEvent: RealtimeSyncEvent | null;
   databaseSyncInfo: DatabaseSyncInfo;
+  activateRealtimePortal: () => Promise<{
+    success: boolean;
+    message: string;
+    connectedClients: number;
+    transport: RealtimeTransportMode;
+  }>;
+  toggleRealtimePortal: (enable: boolean) => Promise<{ success: boolean; message: string }>;
   publishUpdates: (note?: string) => Promise<{ success: boolean; message: string; version?: number }>;
   saveDraftToServer: () => Promise<{ success: boolean; message: string }>;
   pullLatestPublished: () => Promise<{ success: boolean; updated: boolean; message: string }>;
@@ -292,6 +375,22 @@ const deduplicateUsersById = (userList: User[]): User[] => {
     });
   }
   return Array.from(byId.values());
+};
+
+const sanitizeGalleryItems = (items: GalleryItem[]): GalleryItem[] => {
+  return items
+    .filter((item) => {
+      if (!item) return false;
+      const cat = String(item.category || '').toLowerCase();
+      const title = String(item.title || '').toLowerCase();
+      if (cat.includes('manasik') || cat.includes('pentas')) return false;
+      if (title.includes('manasik haji') || title.includes('pentas seni')) return false;
+      return true;
+    })
+    .map((item) => ({
+      ...item,
+      category: 'Kegiatan' as const
+    }));
 };
 
 export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
@@ -602,16 +701,31 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     )
   );
 
+  const getDeletedHalaqohIds = (): Set<string> => {
+    const saved = safeJsonParse<string[]>('tk_mishbah_deleted_halaqoh', []);
+    return new Set(Array.isArray(saved) ? saved.map(String) : []);
+  };
+
+  const rememberDeletedHalaqohIds = (ids: string[]) => {
+    if (ids.length === 0) return;
+    const current = getDeletedHalaqohIds();
+    ids.forEach((id) => current.add(String(id)));
+    safeStorageSet('tk_mishbah_deleted_halaqoh', Array.from(current));
+  };
+
   const mergeHalaqohBackfill = (existing: HalaqohAssessment[]): HalaqohAssessment[] => {
-    const normalized = existing.map((item) => ({
-      ...item,
-      category:
-        item.category ||
-        (item.type === 'Membaca Iqro' || item.type === 'Tilawati/Iqro' ? 'Iqro' : 'Tahfidz')
-    }));
+    const deletedSet = getDeletedHalaqohIds();
+    const normalized = existing
+      .filter((item) => !deletedSet.has(item.id))
+      .map((item) => ({
+        ...item,
+        category:
+          item.category ||
+          (item.type === 'Membaca Iqro' || item.type === 'Tilawati/Iqro' ? 'Iqro' : 'Tahfidz')
+      }));
     const existingIds = new Set(normalized.map((item) => item.id));
     const missingInitial = INITIAL_HALAQOH_ASSESSMENTS.filter(
-      (initItem) => !existingIds.has(initItem.id)
+      (initItem) => !existingIds.has(initItem.id) && !deletedSet.has(initItem.id)
     );
     return [...normalized, ...missingInitial];
   };
@@ -641,7 +755,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   );
 
   const [gallery, setGallery] = useState<GalleryItem[]>(() =>
-    safeJsonParse<GalleryItem[]>('tk_mishbah_gallery', INITIAL_GALLERY)
+    sanitizeGalleryItems(safeJsonParse<GalleryItem[]>('tk_mishbah_gallery', INITIAL_GALLERY))
   );
 
   const [notifications, setNotifications] = useState<AppNotification[]>(() =>
@@ -668,6 +782,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           parsed.logoUrl = SCHOOL_ASSETS.logo;
         }
         parsed.workSchedule = normalizeWorkSchedule(parsed.workSchedule);
+        parsed.shareSettings = normalizeShareSettings(parsed.shareSettings);
         return parsed;
       } catch (e) {
         console.error(e);
@@ -680,6 +795,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   useEffect(() => {
     safeStorageSet('tk_mishbah_school_profile', schoolProfile);
   }, [schoolProfile]);
+
+  useEffect(() => {
+    void preloadSchoolLogoForPdf(schoolProfile.logoUrl);
+  }, [schoolProfile.logoUrl]);
   useEffect(() => {
     safeStorageSet('tk_mishbah_current_user', currentUser);
   }, [currentUser]);
@@ -810,6 +929,13 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   );
   const [autoSaveTick, setAutoSaveTick] = useState<number>(0);
   const [realtimeConnected, setRealtimeConnected] = useState<boolean>(false);
+  const [realtimeEnabled, setRealtimeEnabled] = useState<boolean>(() => {
+    const saved = localStorage.getItem('tk_mishbah_realtime_enabled');
+    return saved !== 'false';
+  });
+  const [realtimeTransport, setRealtimeTransport] = useState<RealtimeTransportMode>('offline');
+  const [isActivatingRealtime, setIsActivatingRealtime] = useState<boolean>(false);
+  const [lastRealtimeActivatedAt, setLastRealtimeActivatedAt] = useState<string | null>(null);
   const [connectedClientsCount, setConnectedClientsCount] = useState<number>(1);
   const [lastSyncedEvent, setLastSyncedEvent] = useState<RealtimeSyncEvent | null>(null);
   const [databaseSyncInfo, setDatabaseSyncInfo] = useState<DatabaseSyncInfo>({
@@ -820,6 +946,11 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     supabaseHint: null,
     lastCloudSyncAt: null
   });
+
+  const realtimeEnabledRef = useRef<boolean>(realtimeEnabled);
+  realtimeEnabledRef.current = realtimeEnabled;
+  const connectRealtimeRef = useRef<(() => void) | null>(null);
+  const disconnectRealtimeRef = useRef<(() => void) | null>(null);
 
   const stateRef = useRef({
     schoolProfile,
@@ -1010,8 +1141,15 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   const compactTeacherAttendanceSlice = (records: TeacherAttendanceRecord[]) =>
     records.slice(0, 220).map((rec, idx) => {
-      if (idx > 12 && rec.selfieUrl && rec.selfieUrl.startsWith('data:')) {
-        return { ...rec, selfieUrl: '' };
+      if (idx >= 40) {
+        const nextRec = { ...rec };
+        if (nextRec.selfieUrl && nextRec.selfieUrl.startsWith('data:')) {
+          nextRec.selfieUrl = '';
+        }
+        if (nextRec.checkOutSelfieUrl && nextRec.checkOutSelfieUrl.startsWith('data:')) {
+          nextRec.checkOutSelfieUrl = '';
+        }
+        return nextRec;
       }
       return rec;
     });
@@ -1044,7 +1182,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       if (snapshot.schoolProfile) {
         setSchoolProfile({
           ...snapshot.schoolProfile,
-          workSchedule: normalizeWorkSchedule(snapshot.schoolProfile.workSchedule)
+          workSchedule: normalizeWorkSchedule(snapshot.schoolProfile.workSchedule),
+          shareSettings: normalizeShareSettings(snapshot.schoolProfile.shareSettings)
         });
       }
       if (Array.isArray(snapshot.users)) {
@@ -1103,7 +1242,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       if (Array.isArray(snapshot.sppInvoices)) setSppInvoices(snapshot.sppInvoices);
       if (Array.isArray(snapshot.chatMessages)) setChatMessages(snapshot.chatMessages);
       if (Array.isArray(snapshot.announcements)) setAnnouncements(snapshot.announcements);
-      if (Array.isArray(snapshot.gallery)) setGallery(snapshot.gallery);
+      if (Array.isArray(snapshot.gallery)) setGallery(sanitizeGalleryItems(snapshot.gallery));
       if (Array.isArray(snapshot.notifications)) setNotifications(snapshot.notifications);
       localPublishedVersionRef.current = version;
       setLocalPublishedVersion(version);
@@ -1340,9 +1479,13 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       const data = (await res.json()) as {
         success: boolean;
         meta: PublishMeta;
+        database?: DatabaseSyncInfo;
         snapshot: AppSnapshot | null;
       };
       setServerReachable(true);
+      if (data.database) {
+        setDatabaseSyncInfo(data.database);
+      }
       if (data.meta) {
         syncMetaDisplay(data.meta);
       }
@@ -1606,7 +1749,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       if (snap.schoolProfile) {
         setSchoolProfile({
           ...snap.schoolProfile,
-          workSchedule: normalizeWorkSchedule(snap.schoolProfile.workSchedule)
+          workSchedule: normalizeWorkSchedule(snap.schoolProfile.workSchedule),
+          shareSettings: normalizeShareSettings(snap.schoolProfile.shareSettings)
         });
       }
       if (Array.isArray(snap.users)) setUsers(deduplicateUsersById(snap.users));
@@ -1621,7 +1765,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       if (Array.isArray(snap.sppInvoices)) setSppInvoices(snap.sppInvoices);
       if (Array.isArray(snap.chatMessages)) setChatMessages(snap.chatMessages);
       if (Array.isArray(snap.announcements)) setAnnouncements(snap.announcements);
-      if (Array.isArray(snap.gallery)) setGallery(snap.gallery);
+      if (Array.isArray(snap.gallery)) setGallery(sanitizeGalleryItems(snap.gallery));
       if (Array.isArray(snap.notifications)) setNotifications(snap.notifications);
       markEdited(ALL_SNAPSHOT_KEYS, 'Restore Backup JSON', { replaceKeys: ALL_SNAPSHOT_KEYS });
       return {
@@ -1633,12 +1777,174 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }
   };
 
+  const activateRealtimePortal = async (): Promise<{
+    success: boolean;
+    message: string;
+    connectedClients: number;
+    transport: RealtimeTransportMode;
+  }> => {
+    setIsActivatingRealtime(true);
+    setRealtimeEnabled(true);
+    realtimeEnabledRef.current = true;
+    safeStorageSetRaw('tk_mishbah_realtime_enabled', 'true');
+
+    try {
+      connectRealtimeRef.current?.();
+
+      if (dirtyKeysRef.current.size > 0 && !isFlushingRef.current) {
+        await flushAutoSave();
+      }
+
+      const activeUser = stateRef.current.currentUser;
+      const res = await fetchWithRetry(
+        '/api/realtime/activate',
+        {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'x-client-id': clientIdRef.current
+          },
+          body: JSON.stringify({
+            clientId: clientIdRef.current,
+            userName: isAuthenticatedRef.current ? activeUser.name : 'Pengunjung Portal',
+            userRole: isAuthenticatedRef.current ? activeUser.role : 'guest'
+          })
+        },
+        1
+      );
+
+      if (!res.ok) {
+        throw new Error(`HTTP ${res.status}`);
+      }
+
+      const data = (await res.json()) as {
+        success: boolean;
+        online?: boolean;
+        connectedClients?: number;
+        meta?: PublishMeta;
+        database?: DatabaseSyncInfo;
+        snapshot?: AppSnapshot | null;
+      };
+
+      setServerReachable(true);
+      setRealtimeConnected(true);
+      const activeTransport: RealtimeTransportMode =
+        wsRef.current?.readyState === WebSocket.OPEN
+          ? 'websocket'
+          : sseRef.current?.readyState === EventSource.OPEN
+          ? 'sse'
+          : 'http-live';
+      setRealtimeTransport(activeTransport);
+
+      const nowIso = new Date().toISOString();
+      setLastRealtimeActivatedAt(nowIso);
+
+      const count = Math.max(1, Number(data.connectedClients || 1));
+      setConnectedClientsCount(count);
+
+      if (data.database) {
+        setDatabaseSyncInfo(data.database);
+      }
+
+      if (data.meta) {
+        syncMetaDisplay(data.meta);
+        if (
+          data.snapshot &&
+          data.meta.hasPublishedSnapshot &&
+          dirtyKeysRef.current.size === 0 &&
+          inFlightKeysRef.current.size === 0 &&
+          !isFlushingRef.current
+        ) {
+          const serverVer = data.meta.publishedVersion || 0;
+          const localVer = localPublishedVersionRef.current;
+          const storeChanged = Boolean(
+            data.meta.storeId && localStoreIdRef.current !== data.meta.storeId
+          );
+          if (storeChanged || serverVer !== localVer) {
+            applySnapshot(data.snapshot, serverVer, data.meta.storeId);
+            syncMetaDisplay(data.meta);
+          }
+        }
+      }
+
+      const transportLabel =
+        activeTransport === 'websocket'
+          ? 'WebSocket Real-Time'
+          : activeTransport === 'sse'
+          ? 'Live Stream (SSE)'
+          : 'Sinkronisasi Live Online';
+
+      return {
+        success: true,
+        connectedClients: count,
+        transport: activeTransport,
+        message: `Koneksi Real-Time Portal ONLINE (${transportLabel}) untuk semua pengguna • ${count} perangkat terhubung.`
+      };
+    } catch {
+      const wsOpen = wsRef.current?.readyState === WebSocket.OPEN;
+      const sseOpen = sseRef.current?.readyState === EventSource.OPEN;
+      if (wsOpen || sseOpen) {
+        const activeTransport: RealtimeTransportMode = wsOpen ? 'websocket' : 'sse';
+        setRealtimeConnected(true);
+        setRealtimeTransport(activeTransport);
+        return {
+          success: true,
+          connectedClients: connectedClientsCount,
+          transport: activeTransport,
+          message: 'Koneksi Real-Time Portal sudah aktif dan tersambung.'
+        };
+      }
+      setServerReachable(false);
+      setRealtimeConnected(false);
+      setRealtimeTransport('offline');
+      return {
+        success: false,
+        connectedClients: 1,
+        transport: 'offline',
+        message: 'Gagal menghubungi server saat mengaktifkan Real-Time Portal. Periksa koneksi internet lalu coba lagi.'
+      };
+    } finally {
+      setIsActivatingRealtime(false);
+    }
+  };
+
+  const toggleRealtimePortal = async (
+    enable: boolean
+  ): Promise<{ success: boolean; message: string }> => {
+    if (enable) {
+      const res = await activateRealtimePortal();
+      return { success: res.success, message: res.message };
+    }
+    setRealtimeEnabled(false);
+    realtimeEnabledRef.current = false;
+    safeStorageSetRaw('tk_mishbah_realtime_enabled', 'false');
+    disconnectRealtimeRef.current?.();
+    setRealtimeConnected(false);
+    setRealtimeTransport('offline');
+    return {
+      success: true,
+      message: 'Koneksi Real-Time Portal dijeda sementara. Klik "Aktifkan / Onlinekan" kapan saja untuk menyambungkan kembali.'
+    };
+  };
+
   useEffect(() => {
     let isMounted = true;
     let wsReconnectTimer: ReturnType<typeof setTimeout> | null = null;
+    let sseReconnectTimer: ReturnType<typeof setTimeout> | null = null;
     let wsHeartbeatTimer: ReturnType<typeof setInterval> | null = null;
     let wsPongTimeout: ReturnType<typeof setTimeout> | null = null;
+    let livePollTimer: ReturnType<typeof setInterval> | null = null;
     let wsReconnectAttempt = 0;
+
+    const buildPresenceQuery = () => {
+      const activeUser = stateRef.current.currentUser;
+      const params = new URLSearchParams({
+        clientId: clientIdRef.current,
+        userName: isAuthenticatedRef.current ? activeUser.name : 'Pengunjung Portal',
+        userRole: isAuthenticatedRef.current ? activeUser.role : 'guest'
+      });
+      return params.toString();
+    };
 
     const clearWsHeartbeat = () => {
       if (wsHeartbeatTimer) {
@@ -1718,6 +2024,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       const msg = rawPayload as {
         type?: string;
         meta?: PublishMeta;
+        database?: DatabaseSyncInfo;
         snapshot?: AppSnapshot | null;
         sourceClientId?: string | null;
         actionLabel?: string;
@@ -1727,6 +2034,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         publishedVersion?: number;
         hasPublishedSnapshot?: boolean;
       };
+
+      if (msg.database) {
+        setDatabaseSyncInfo(msg.database);
+      }
 
       if (typeof msg.connectedClients === 'number') {
         setConnectedClientsCount(Math.max(1, msg.connectedClients));
@@ -1738,6 +2049,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           wsPongTimeout = null;
         }
         setRealtimeConnected(true);
+        setRealtimeTransport('websocket');
         setServerReachable(true);
         if (
           msg.hasPublishedSnapshot &&
@@ -1761,6 +2073,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       if (msg.type === 'realtime:init' || msg.type === 'snapshot:updated') {
         if (!msg.meta) return;
         setServerReachable(true);
+        if (realtimeEnabledRef.current) {
+          setRealtimeConnected(true);
+        }
         syncMetaDisplay(msg.meta);
 
         if (msg.type === 'snapshot:updated' && msg.actionLabel) {
@@ -1810,6 +2125,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     };
 
     const closeSseFallback = () => {
+      if (sseReconnectTimer) {
+        clearTimeout(sseReconnectTimer);
+        sseReconnectTimer = null;
+      }
       if (sseRef.current) {
         try {
           sseRef.current.close();
@@ -1821,15 +2140,26 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     };
 
     const connectSseFallback = () => {
-      if (!isMounted || typeof EventSource === 'undefined' || sseRef.current) return;
+      if (
+        !isMounted ||
+        !realtimeEnabledRef.current ||
+        typeof EventSource === 'undefined' ||
+        sseRef.current
+      ) {
+        return;
+      }
       try {
-        const es = new EventSource(
-          `/api/realtime/events?clientId=${encodeURIComponent(clientIdRef.current)}`
-        );
+        const es = new EventSource(`/api/realtime/events?${buildPresenceQuery()}`);
         sseRef.current = es;
         es.onopen = () => {
-          if (!isMounted) return;
+          if (!isMounted || !realtimeEnabledRef.current) {
+            es.close();
+            return;
+          }
           setRealtimeConnected(true);
+          if (wsRef.current?.readyState !== WebSocket.OPEN) {
+            setRealtimeTransport('sse');
+          }
           setServerReachable(true);
         };
         es.onmessage = (event) => {
@@ -1842,8 +2172,22 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         };
         es.onerror = () => {
           if (!isMounted) return;
-          if (!wsRef.current || wsRef.current.readyState !== WebSocket.OPEN) {
-            setRealtimeConnected(false);
+          if (es.readyState === EventSource.CLOSED) {
+            if (sseRef.current === es) {
+              sseRef.current = null;
+            }
+            if (realtimeEnabledRef.current && !sseReconnectTimer) {
+              sseReconnectTimer = setTimeout(() => {
+                sseReconnectTimer = null;
+                if (
+                  isMounted &&
+                  realtimeEnabledRef.current &&
+                  wsRef.current?.readyState !== WebSocket.OPEN
+                ) {
+                  connectSseFallback();
+                }
+              }, 3000);
+            }
           }
         };
       } catch {
@@ -1876,11 +2220,12 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
             // ignore
           }
         }
-      }, 20_000);
+      }, 15_000);
     };
 
     const connectWebSocket = () => {
-      if (!isMounted || typeof window === 'undefined' || typeof WebSocket === 'undefined') {
+      if (!isMounted || !realtimeEnabledRef.current) return;
+      if (typeof window === 'undefined' || typeof WebSocket === 'undefined') {
         connectSseFallback();
         return;
       }
@@ -1894,19 +2239,18 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
       try {
         const wsProtocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-        const wsUrl = `${wsProtocol}//${window.location.host}/ws/realtime?clientId=${encodeURIComponent(
-          clientIdRef.current
-        )}`;
+        const wsUrl = `${wsProtocol}//${window.location.host}/ws/realtime?${buildPresenceQuery()}`;
         const ws = new WebSocket(wsUrl);
         wsRef.current = ws;
 
         ws.onopen = () => {
-          if (!isMounted) {
+          if (!isMounted || !realtimeEnabledRef.current) {
             ws.close();
             return;
           }
           wsReconnectAttempt = 0;
           setRealtimeConnected(true);
+          setRealtimeTransport('websocket');
           setServerReachable(true);
           closeSseFallback();
           startWsHeartbeat(ws);
@@ -1930,7 +2274,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         };
 
         ws.onerror = () => {
-          if (!isMounted) return;
+          if (!isMounted || !realtimeEnabledRef.current) return;
           connectSseFallback();
         };
 
@@ -1939,9 +2283,14 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           if (wsRef.current === ws) {
             wsRef.current = null;
           }
-          if (!isMounted) return;
-          setRealtimeConnected(Boolean(sseRef.current && sseRef.current.readyState === EventSource.OPEN));
-          connectSseFallback();
+          if (!isMounted || !realtimeEnabledRef.current) return;
+          const sseOpen = Boolean(sseRef.current && sseRef.current.readyState === EventSource.OPEN);
+          if (sseOpen) {
+            setRealtimeConnected(true);
+            setRealtimeTransport('sse');
+          } else {
+            connectSseFallback();
+          }
 
           if (wsReconnectTimer) clearTimeout(wsReconnectTimer);
           const delay = Math.min(5000, 1000 * Math.pow(1.5, wsReconnectAttempt));
@@ -1961,18 +2310,39 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         if (dirtyKeysRef.current.size > 0 && !isFlushingRef.current) {
           await flushAutoSave();
         }
-        const res = await fetch('/api/publish/status', {
-          credentials: 'same-origin',
-          cache: 'no-store'
-        });
+        const res = await fetch(
+          `/api/realtime/poll?${buildPresenceQuery()}&sinceVersion=${encodeURIComponent(
+            String(localPublishedVersionRef.current)
+          )}`,
+          {
+            credentials: 'same-origin',
+            cache: 'no-store'
+          }
+        );
         if (!res.ok) return;
         const data = (await res.json()) as {
           success: boolean;
+          online?: boolean;
+          connectedClients?: number;
           meta?: PublishMeta;
           database?: DatabaseSyncInfo;
+          snapshot?: AppSnapshot | null;
         };
         if (!isMounted || !data.meta) return;
         setServerReachable(true);
+        if (realtimeEnabledRef.current) {
+          setRealtimeConnected(true);
+          const activeTransport: RealtimeTransportMode =
+            wsRef.current?.readyState === WebSocket.OPEN
+              ? 'websocket'
+              : sseRef.current?.readyState === EventSource.OPEN
+              ? 'sse'
+              : 'http-live';
+          setRealtimeTransport(activeTransport);
+        }
+        if (typeof data.connectedClients === 'number') {
+          setConnectedClientsCount(Math.max(1, data.connectedClients));
+        }
         if (data.database) {
           setDatabaseSyncInfo(data.database);
         }
@@ -1990,39 +2360,79 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         const storeChanged = Boolean(
           data.meta.storeId && localStoreIdRef.current !== data.meta.storeId
         );
-        const shouldPull =
+        const shouldApply =
           data.meta.hasPublishedSnapshot &&
           dirtyKeysRef.current.size === 0 &&
           inFlightKeysRef.current.size === 0 &&
           !isFlushingRef.current &&
           (storeChanged || serverVer !== localVer);
 
-        if (shouldPull) {
-          const snapRes = await fetch('/api/publish/snapshot', {
-            credentials: 'same-origin',
-            cache: 'no-store'
-          });
-          if (!snapRes.ok) return;
-          const snapData = (await snapRes.json()) as {
-            meta: PublishMeta;
-            snapshot: AppSnapshot | null;
-          };
-          if (
-            isMounted &&
-            snapData.snapshot &&
-            snapData.meta &&
-            dirtyKeysRef.current.size === 0 &&
-            inFlightKeysRef.current.size === 0 &&
-            !isFlushingRef.current
-          ) {
-            applySnapshot(snapData.snapshot, snapData.meta.publishedVersion, snapData.meta.storeId);
-            syncMetaDisplay(snapData.meta);
+        if (shouldApply) {
+          if (data.snapshot) {
+            applySnapshot(data.snapshot, serverVer, data.meta.storeId);
+            syncMetaDisplay(data.meta);
+          } else {
+            const snapRes = await fetch('/api/publish/snapshot', {
+              credentials: 'same-origin',
+              cache: 'no-store'
+            });
+            if (!snapRes.ok) return;
+            const snapData = (await snapRes.json()) as {
+              meta: PublishMeta;
+              snapshot: AppSnapshot | null;
+            };
+            if (
+              isMounted &&
+              snapData.snapshot &&
+              snapData.meta &&
+              dirtyKeysRef.current.size === 0 &&
+              inFlightKeysRef.current.size === 0 &&
+              !isFlushingRef.current
+            ) {
+              applySnapshot(snapData.snapshot, snapData.meta.publishedVersion, snapData.meta.storeId);
+              syncMetaDisplay(snapData.meta);
+            }
           }
         }
       } catch {
-        if (isMounted) setServerReachable(false);
+        if (isMounted) {
+          setServerReachable(false);
+          const wsOpen = wsRef.current?.readyState === WebSocket.OPEN;
+          const sseOpen = sseRef.current?.readyState === EventSource.OPEN;
+          if (!wsOpen && !sseOpen) {
+            setRealtimeConnected(false);
+            setRealtimeTransport('offline');
+          }
+        }
       }
     };
+
+    const disconnectAllRealtime = () => {
+      clearWsHeartbeat();
+      if (wsReconnectTimer) {
+        clearTimeout(wsReconnectTimer);
+        wsReconnectTimer = null;
+      }
+      if (wsRef.current) {
+        try {
+          wsRef.current.close();
+        } catch {
+          // ignore
+        }
+        wsRef.current = null;
+      }
+      closeSseFallback();
+    };
+
+    connectRealtimeRef.current = () => {
+      if (!isMounted || !realtimeEnabledRef.current) return;
+      connectWebSocket();
+      if (wsRef.current?.readyState !== WebSocket.OPEN) {
+        connectSseFallback();
+      }
+      void syncStatus();
+    };
+    disconnectRealtimeRef.current = disconnectAllRealtime;
 
     try {
       if (typeof BroadcastChannel !== 'undefined') {
@@ -2038,15 +2448,31 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       // ignore BroadcastChannel setup failures
     }
 
-    connectWebSocket();
-    void syncStatus();
+    if (realtimeEnabledRef.current) {
+      connectWebSocket();
+      void syncStatus();
+    }
+
+    // Continuous live heartbeat & fallback reconciliation for all devices (Pemilik, Guru, Karyawan, Ortu, Guest)
+    livePollTimer = setInterval(() => {
+      if (!isMounted || !realtimeEnabledRef.current) return;
+      const wsOpen = wsRef.current?.readyState === WebSocket.OPEN;
+      const sseOpen = sseRef.current?.readyState === EventSource.OPEN;
+      if (!wsOpen) {
+        connectWebSocket();
+        if (!sseOpen) {
+          connectSseFallback();
+        }
+      }
+      void syncStatus();
+    }, 10_000);
 
     const handleVisibilityOrFocus = () => {
       if (document.visibilityState === 'hidden') {
         if (dirtyKeysRef.current.size > 0) {
           void flushAutoSave(true);
         }
-      } else {
+      } else if (realtimeEnabledRef.current) {
         if (wsRef.current?.readyState === WebSocket.OPEN) {
           try {
             wsRef.current.send(JSON.stringify({ type: 'ping', ts: Date.now() }));
@@ -2063,6 +2489,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     };
 
     const handleOnline = () => {
+      if (!realtimeEnabledRef.current) return;
       connectWebSocket();
       void syncStatus();
     };
@@ -2074,6 +2501,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     };
 
     const handlePageShow = () => {
+      if (!realtimeEnabledRef.current) return;
       if (wsRef.current?.readyState !== WebSocket.OPEN) {
         connectWebSocket();
       } else {
@@ -2094,23 +2522,16 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
     return () => {
       isMounted = false;
-      clearWsHeartbeat();
-      if (wsReconnectTimer) clearTimeout(wsReconnectTimer);
+      connectRealtimeRef.current = null;
+      disconnectRealtimeRef.current = null;
+      if (livePollTimer) clearInterval(livePollTimer);
       if (retryTimerRef.current) clearTimeout(retryTimerRef.current);
       document.removeEventListener('visibilitychange', handleVisibilityOrFocus);
       window.removeEventListener('focus', handleVisibilityOrFocus);
       window.removeEventListener('online', handleOnline);
       window.removeEventListener('pagehide', handlePageHide);
       window.removeEventListener('pageshow', handlePageShow);
-      if (wsRef.current) {
-        try {
-          wsRef.current.close();
-        } catch {
-          // ignore
-        }
-        wsRef.current = null;
-      }
-      closeSseFallback();
+      disconnectAllRealtime();
       try {
         broadcastRef.current?.close();
       } catch {
@@ -2318,7 +2739,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const updateUserCredentials = (
     userId: string,
     username: string,
-    password?: string
+    password?: string,
+    displayName?: string
   ): { success: boolean; message: string } => {
     if (!isAccountOwner) {
       return { success: false, message: 'Hanya Pemilik Akun yang dapat mengubah kredensial pengguna.' };
@@ -2333,12 +2755,14 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     if (isDuplicate) {
       return { success: false, message: `Username "${cleanUsername}" sudah digunakan akun lain.` };
     }
+    const cleanDisplayName = displayName?.trim();
     setUsers((prev) =>
       prev.map((u) => {
         if (u.id !== userId) return u;
         const updated: User = {
           ...u,
           username: cleanUsername,
+          ...(cleanDisplayName ? { name: cleanDisplayName } : {}),
           ...(password && password.trim() ? { password: password.trim() } : {})
         };
         if (currentUser.id === userId) {
@@ -2347,8 +2771,40 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         return updated;
       })
     );
-    markEdited(['users'], 'Pembaruan Kredensial Akun');
-    return { success: true, message: 'Kredensial akun berhasil disimpan.' };
+    markEdited(['users'], `Edit User Name (@${cleanUsername})`);
+    return { success: true, message: `User Name @${cleanUsername} berhasil disimpan.` };
+  };
+
+  const deleteUserAccount = (userId: string): { success: boolean; message: string } => {
+    if (!isAccountOwner) {
+      return { success: false, message: 'Hanya Pemilik Akun yang dapat menghapus User Name.' };
+    }
+    const target = users.find((u) => u.id === userId);
+    if (!target) {
+      return { success: false, message: 'Akun pengguna tidak ditemukan.' };
+    }
+    if (target.isOwner || target.role === 'owner' || target.id === currentUser.id) {
+      return {
+        success: false,
+        message: 'Akun Pemilik Akun atau akun yang sedang login tidak dapat dihapus.'
+      };
+    }
+
+    setUsers((prev) => prev.filter((u) => u.id !== userId));
+    addNotification({
+      title: 'User Name Dihapus',
+      message: `Akun @${target.username} (${target.name}) telah dihapus dari daftar pengguna.`,
+      type: 'info',
+      forRole: 'owner',
+      linkTab: 'master-data'
+    });
+    markEdited(['users', 'notifications'], `Hapus User Name (@${target.username})`, {
+      deletedIds: { users: [userId] }
+    });
+    return {
+      success: true,
+      message: `User Name @${target.username} (${target.name}) berhasil dihapus.`
+    };
   };
 
   const updateUserAvatar = (userId: string, newAvatarUrl: string) => {
@@ -2614,10 +3070,22 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const addHalaqohGroup = (newGroup: Omit<HalaqohGroupInfo, 'id'>) => {
     if (!canManageMasterData) return;
     const id = `hlq-grp-${Date.now()}`;
-    setHalaqohGroups((prev) => [...prev, { ...newGroup, id }]);
+    const linkedTeacher = newGroup.mentorTeacherId
+      ? teachers.find((t) => t.id === newGroup.mentorTeacherId)
+      : teachers.find(
+          (t) => t.name.trim().toLowerCase() === newGroup.mentorName.trim().toLowerCase()
+        );
+    const enrichedGroup: HalaqohGroupInfo = {
+      ...newGroup,
+      id,
+      mentorTeacherId: linkedTeacher?.id || newGroup.mentorTeacherId,
+      mentorName: linkedTeacher?.name || newGroup.mentorName,
+      mentorPhone: newGroup.mentorPhone?.trim() || linkedTeacher?.phone || ''
+    };
+    setHalaqohGroups((prev) => [...prev, enrichedGroup]);
     addNotification({
       title: 'Kelompok Halaqoh Baru',
-      message: `Kelompok ${newGroup.name} dengan pembimbing ${newGroup.mentorName} berhasil dibuat.`,
+      message: `Kelompok ${enrichedGroup.name} dengan guru pengampu ${enrichedGroup.mentorName} berhasil dibuat.`,
       type: 'success',
       forRole: 'all',
       linkTab: 'master-data'
@@ -2627,10 +3095,61 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   const updateHalaqohGroup = (updatedGroup: HalaqohGroupInfo) => {
     if (!canManageMasterData) return;
+    const oldGroup = halaqohGroups.find((g) => g.id === updatedGroup.id);
+    const linkedTeacher = updatedGroup.mentorTeacherId
+      ? teachers.find((t) => t.id === updatedGroup.mentorTeacherId)
+      : teachers.find(
+          (t) => t.name.trim().toLowerCase() === updatedGroup.mentorName.trim().toLowerCase()
+        );
+    const enrichedGroup: HalaqohGroupInfo = {
+      ...updatedGroup,
+      mentorTeacherId: linkedTeacher?.id || updatedGroup.mentorTeacherId,
+      mentorName: linkedTeacher?.name || updatedGroup.mentorName,
+      mentorPhone: updatedGroup.mentorPhone?.trim() || linkedTeacher?.phone || ''
+    };
     setHalaqohGroups((prev) =>
-      prev.map((g) => (g.id === updatedGroup.id ? updatedGroup : g))
+      prev.map((g) => (g.id === enrichedGroup.id ? enrichedGroup : g))
     );
-    markEdited(['halaqohGroups'], 'Update Kelompok Halaqoh');
+    const nameChanged = Boolean(oldGroup && oldGroup.name !== enrichedGroup.name);
+    if (nameChanged && oldGroup) {
+      setStudents((prev) =>
+        prev.map((s) =>
+          s.halaqohGroup === oldGroup.name ? { ...s, halaqohGroup: enrichedGroup.name } : s
+        )
+      );
+    }
+    markEdited(
+      nameChanged ? ['halaqohGroups', 'students'] : ['halaqohGroups'],
+      'Update Kelompok Halaqoh'
+    );
+  };
+
+  const deleteHalaqohGroup = (groupId: string) => {
+    if (!canManageMasterData) return;
+    const target = halaqohGroups.find((g) => g.id === groupId);
+    setHalaqohGroups((prev) => prev.filter((g) => g.id !== groupId));
+    let affectedStudentsCount = 0;
+    if (target) {
+      setStudents((prev) =>
+        prev.map((s) => {
+          if (s.halaqohGroup === target.name) {
+            affectedStudentsCount += 1;
+            return { ...s, halaqohGroup: 'Belum Ditempatkan' };
+          }
+          return s;
+        })
+      );
+      addNotification({
+        title: 'Kelompok Halaqoh Dihapus',
+        message: `Kelompok ${target.name} berhasil dihapus${affectedStudentsCount > 0 ? ` (${affectedStudentsCount} santri dipindahkan ke status Belum Ditempatkan)` : ''}.`,
+        type: 'info',
+        forRole: 'all',
+        linkTab: 'master-data'
+      });
+    }
+    markEdited(['halaqohGroups', 'students', 'notifications'], 'Hapus Kelompok Halaqoh', {
+      deletedIds: { halaqohGroups: [groupId] }
+    });
   };
 
   const importStudentsBatch = (
@@ -2840,7 +3359,48 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       });
       return;
     }
+    const prevTeacher = teachers.find((t) => t.id === updatedTch.id);
+    const prevNameLower = prevTeacher?.name.trim().toLowerCase() || '';
+    const isPrincipalTeacher =
+      updatedTch.assignedDuty === 'Kepala Sekolah' ||
+      updatedTch.position.toLowerCase().includes('kepala sekolah');
+
     setTeachers((prev) => prev.map((t) => (t.id === updatedTch.id ? updatedTch : t)));
+
+    // Auto-sync linked Halaqoh group mentor names & phones whenever teacher data changes
+    setHalaqohGroups((prevGroups) =>
+      prevGroups.map((g) => {
+        const matchedById = g.mentorTeacherId === updatedTch.id;
+        const matchedByOldName =
+          Boolean(prevNameLower) && g.mentorName.trim().toLowerCase() === prevNameLower;
+        if (!matchedById && !matchedByOldName) return g;
+        return {
+          ...g,
+          mentorTeacherId: updatedTch.id,
+          mentorName: updatedTch.name,
+          mentorPhone: updatedTch.phone || g.mentorPhone
+        };
+      })
+    );
+
+    // Keep Halaqoh assessments signed by this teacher aligned with the updated teacher name
+    if (prevNameLower && prevTeacher?.name !== updatedTch.name) {
+      setHalaqohAssessments((prevAssessments) =>
+        prevAssessments.map((a) =>
+          a.teacherName.trim().toLowerCase() === prevNameLower
+            ? { ...a, teacherName: updatedTch.name }
+            : a
+        )
+      );
+    }
+
+    // If this teacher is Kepala Sekolah, keep schoolProfile.principalName synchronized automatically
+    if (isPrincipalTeacher) {
+      setSchoolProfile((prevProfile) => ({
+        ...prevProfile,
+        principalName: updatedTch.name
+      }));
+    }
 
     const role = mapDutyToUserRole(updatedTch.assignedDuty, 'guru');
     setUsers((prev) => {
@@ -2896,12 +3456,15 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     });
     addNotification({
       title: 'Data Guru Diperbarui',
-      message: `Data pendidik ${updatedTch.name} berhasil disimpan.`,
+      message: `Data pendidik ${updatedTch.name} berhasil disimpan & tersinkron otomatis ke kelompok halaqoh serta tanda tangan laporan.`,
       type: 'success',
       forRole: 'all',
       linkTab: 'master-data'
     });
-    markEdited(['teachers', 'users', 'notifications'], 'Update Data Guru');
+    const editedKeys: Array<keyof AppSnapshot> = ['teachers', 'users', 'halaqohGroups', 'notifications'];
+    if (prevNameLower && prevTeacher?.name !== updatedTch.name) editedKeys.push('halaqohAssessments');
+    if (isPrincipalTeacher) editedKeys.push('schoolProfile');
+    markEdited(editedKeys, 'Update Data Guru');
   };
 
   const deleteTeacher = (teacherId: string) => {
@@ -3518,11 +4081,224 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     });
   };
 
-  // Halaqoh (Input baru oleh Guru/Staf & Pemilik Akun; Edit riwayat hanya Pemilik Akun)
-  const addHalaqohAssessment = (assessmentData: Omit<HalaqohAssessment, 'id' | 'date'>) => {
+  const normalizeClockTime = (val?: string, fallback = '07:15:00') => {
+    const clean = (val || '').trim();
+    if (!clean) return fallback;
+    if (/^\d{2}:\d{2}$/.test(clean)) return `${clean}:00`;
+    if (/^\d{2}:\d{2}:\d{2}$/.test(clean)) return clean;
+    return fallback;
+  };
+
+  const updateStudentAttendanceRecord = (
+    studentId: string,
+    date: string,
+    updates: {
+      status: StudentAttendanceRecord['status'];
+      time?: string;
+      method?: StudentAttendanceRecord['method'];
+      notes?: string;
+    }
+  ) => {
+    if (currentUser.role === 'ortu') return;
+    const student = students.find((s) => s.id === studentId);
+    const studentName = student?.name || 'Santri';
+    const className = student?.className || '-';
+    const nextTime = normalizeClockTime(
+      updates.time,
+      new Date().toTimeString().split(' ')[0]
+    );
+
+    setStudentAttendance((prev) => {
+      const idx = prev.findIndex((r) => r.studentId === studentId && r.date === date);
+      if (idx >= 0) {
+        const updated = [...prev];
+        updated[idx] = {
+          ...updated[idx],
+          status: updates.status,
+          time: updates.time !== undefined ? nextTime : updated[idx].time,
+          method: updates.method || updated[idx].method,
+          notes: updates.notes !== undefined ? updates.notes.trim() || undefined : updated[idx].notes
+        };
+        return updated;
+      }
+      const newRec: StudentAttendanceRecord = {
+        id: `att-s-${studentId}-${date}`,
+        date,
+        time: nextTime,
+        studentId,
+        studentName,
+        className,
+        status: updates.status,
+        method: updates.method || 'Manual Guru',
+        notes: updates.notes?.trim() || undefined
+      };
+      return [newRec, ...prev];
+    });
+    markEdited(['studentAttendance'], `Edit Absensi Murid (${studentName})`);
+  };
+
+  const deleteStudentAttendanceRecord = (recordId: string) => {
+    if (currentUser.role === 'ortu') return;
+    const target = studentAttendance.find((r) => r.id === recordId);
+    setStudentAttendance((prev) => prev.filter((r) => r.id !== recordId));
+    markEdited(
+      ['studentAttendance'],
+      `Hapus Absensi Murid (${target?.studentName || 'Santri'})`,
+      { deletedIds: { studentAttendance: [recordId] } }
+    );
+  };
+
+  const updateTeacherAttendanceEntry = (
+    teacherId: string,
+    date: string,
+    updates: {
+      recordId?: string;
+      status: TeacherAttendanceRecord['status'];
+      time?: string;
+      checkOutTime?: string;
+      notes?: string;
+      checkOutNotes?: string;
+      selfieUrl?: string;
+      checkOutSelfieUrl?: string;
+    }
+  ) => {
+    if (currentUser.role === 'ortu') return;
+    const teacher = teachers.find((t) => t.id === teacherId);
+    const staffMember = staff.find((s) => s.id === teacherId);
+    const personName = teacher?.name || staffMember?.name || currentUser.name;
+    const personCategory = getPersonCategory(teacherId, staff);
+    const schedule = getScheduleForDate(schoolProfile.workSchedule, personCategory, date);
+    const personPhoto =
+      teacher?.photoUrl ||
+      staffMember?.photoUrl ||
+      'https://images.unsplash.com/photo-1544005313-94ddf0286df2?auto=format&fit=crop&w=300&q=80';
+
+    const nextInTime = normalizeClockTime(updates.time, `${schedule.checkIn}:00`);
+    const rawOut = updates.checkOutTime !== undefined ? updates.checkOutTime.trim() : undefined;
+    const nextOutTime = rawOut ? normalizeClockTime(rawOut, '') : '';
+
+    setTeacherAttendance((prev) => {
+      const idx = updates.recordId
+        ? prev.findIndex((r) => r.id === updates.recordId)
+        : prev.findIndex((r) => r.teacherId === teacherId && r.date === date);
+      if (idx >= 0) {
+        const updated = [...prev];
+        const current = { ...updated[idx] };
+        current.status = updates.status;
+        if (updates.time !== undefined) {
+          current.time = nextInTime;
+        }
+        if (updates.notes !== undefined) {
+          current.notes = updates.notes.trim() || undefined;
+        }
+        if (updates.checkOutNotes !== undefined) {
+          if (updates.checkOutNotes.trim()) {
+            current.checkOutNotes = updates.checkOutNotes.trim();
+          } else {
+            delete current.checkOutNotes;
+          }
+        }
+        if (updates.selfieUrl !== undefined) {
+          current.selfieUrl = updates.selfieUrl.trim();
+        }
+        if (updates.checkOutSelfieUrl !== undefined) {
+          if (updates.checkOutSelfieUrl.trim()) {
+            current.checkOutSelfieUrl = updates.checkOutSelfieUrl.trim();
+          } else {
+            delete current.checkOutSelfieUrl;
+          }
+        }
+        if (updates.checkOutTime !== undefined) {
+          if (nextOutTime) {
+            current.checkOutTime = nextOutTime;
+            current.checkOutEarly = isCheckOutEarly(nextOutTime, schedule.checkOut);
+          } else {
+            delete current.checkOutTime;
+            delete current.checkOutEarly;
+          }
+        }
+        updated[idx] = current;
+        return updated;
+      }
+
+      const newRecord: TeacherAttendanceRecord = {
+        id: updates.recordId || `att-t-${Date.now()}-${teacherId}`,
+        date,
+        time: nextInTime,
+        teacherId,
+        teacherName: personName,
+        selfieUrl: updates.selfieUrl !== undefined ? updates.selfieUrl.trim() : personPhoto,
+        status: updates.status,
+        notes: updates.notes?.trim() || `${updates.status} (Diperbarui dari daftar absensi)`,
+        ...(updates.checkOutSelfieUrl?.trim()
+          ? { checkOutSelfieUrl: updates.checkOutSelfieUrl.trim() }
+          : {}),
+        ...(updates.checkOutNotes?.trim() ? { checkOutNotes: updates.checkOutNotes.trim() } : {}),
+        ...(nextOutTime
+          ? {
+              checkOutTime: nextOutTime,
+              checkOutEarly: isCheckOutEarly(nextOutTime, schedule.checkOut)
+            }
+          : {}),
+        location: {
+          lat: schoolProfile.schoolCoordinates.lat,
+          lng: schoolProfile.schoolCoordinates.lng,
+          accuracy: 10,
+          distanceMeters: 10,
+          inRadius: true,
+          addressDescription: schoolProfile.schoolCoordinates.name || schoolProfile.name
+        }
+      };
+      return [newRecord, ...prev];
+    });
+    markEdited(['teacherAttendance'], `Edit Absensi Pegawai (${personName})`);
+  };
+
+  const deleteTeacherAttendanceRecord = (recordId: string) => {
+    if (currentUser.role === 'ortu') return;
+    const target = teacherAttendance.find((r) => r.id === recordId);
+    setTeacherAttendance((prev) => prev.filter((r) => r.id !== recordId));
+    markEdited(
+      ['teacherAttendance'],
+      `Hapus Absensi Pegawai (${target?.teacherName || 'Pegawai'})`,
+      { deletedIds: { teacherAttendance: [recordId] } }
+    );
+  };
+
+  const bulkDeleteTeacherAttendanceGallery = (
+    recordIds: string[],
+    scope: 'photos-only' | 'full-record'
+  ) => {
+    if (currentUser.role === 'ortu' || recordIds.length === 0) return;
+    const idSet = new Set(recordIds);
+    if (scope === 'full-record') {
+      setTeacherAttendance((prev) => prev.filter((r) => !idSet.has(r.id)));
+      markEdited(
+        ['teacherAttendance'],
+        `Hapus ${recordIds.length} Absensi & Foto Selfie`,
+        { deletedIds: { teacherAttendance: recordIds } }
+      );
+      return;
+    }
+
+    setTeacherAttendance((prev) =>
+      prev.map((rec) => {
+        if (!idSet.has(rec.id)) return rec;
+        const next = { ...rec, selfieUrl: '' };
+        delete next.checkOutSelfieUrl;
+        return next;
+      })
+    );
+    markEdited(['teacherAttendance'], `Hapus ${recordIds.length} Foto Galeri Selfie`);
+  };
+
+  // Halaqoh (Input, Edit & Hapus oleh Guru/Staf/Kepala Sekolah/Pemilik Akun; Ortu hanya lihat)
+  const addHalaqohAssessment = (
+    assessmentData: Omit<HalaqohAssessment, 'id' | 'date'> & { date?: string }
+  ) => {
     if (currentUser.role === 'ortu') return;
     const now = new Date();
-    const date = now.toISOString().split('T')[0];
+    const date = assessmentData.date?.trim() || now.toISOString().split('T')[0];
     const newAssessment: HalaqohAssessment = {
       ...assessmentData,
       id: `hlq-${Date.now()}`,
@@ -3552,27 +4328,144 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   };
 
   const updateHalaqohAssessment = (updated: HalaqohAssessment) => {
-    if (!isAccountOwner) return;
+    if (currentUser.role === 'ortu') return;
     setHalaqohAssessments((prev) => prev.map((h) => (h.id === updated.id ? updated : h)));
-    markEdited(['halaqohAssessments'], `Update Nilai Halaqoh (${updated.studentName})`);
+    markEdited(['halaqohAssessments'], `Edit Nilai Halaqoh (${updated.studentName})`);
   };
 
-  // SPP Payment (Ortu tidak dapat melakukan perubahan/aksi SPP)
+  const deleteHalaqohAssessment = (assessmentId: string) => {
+    if (currentUser.role === 'ortu') return;
+    const target = halaqohAssessments.find((h) => h.id === assessmentId);
+    rememberDeletedHalaqohIds([assessmentId]);
+    setHalaqohAssessments((prev) => prev.filter((h) => h.id !== assessmentId));
+    markEdited(
+      ['halaqohAssessments'],
+      `Hapus Nilai Halaqoh (${target?.studentName || 'Santri'})`,
+      { deletedIds: { halaqohAssessments: [assessmentId] } }
+    );
+  };
+
+  const deleteHalaqohAssessmentsBatch = (assessmentIds: string[]) => {
+    if (currentUser.role === 'ortu' || assessmentIds.length === 0) return;
+    const idSet = new Set(assessmentIds);
+    rememberDeletedHalaqohIds(assessmentIds);
+    setHalaqohAssessments((prev) => prev.filter((h) => !idSet.has(h.id)));
+    markEdited(
+      ['halaqohAssessments'],
+      `Hapus ${assessmentIds.length} Data Penilaian Halaqoh`,
+      { deletedIds: { halaqohAssessments: assessmentIds } }
+    );
+  };
+
+  // SPP & Pembayaran Kegiatan (Ortu tidak dapat melakukan perubahan/aksi SPP)
+  const addSppInvoice = (
+    invoice: Omit<SppInvoice, 'id'> & { id?: string }
+  ): SppInvoice | null => {
+    if (!isAccountOwner && currentUser.role === 'ortu') return null;
+    const isActivity =
+      invoice.paymentGroup === 'kegiatan' ||
+      (!invoice.paymentGroup && !invoice.category.toLowerCase().includes('spp'));
+    const generatedId =
+      invoice.id ||
+      `${isActivity ? 'KWT' : 'INV'}-${Date.now().toString().slice(-6)}`;
+    const isPaid = invoice.status === 'LUNAS';
+    const newInvoice: SppInvoice = {
+      ...invoice,
+      id: generatedId,
+      paymentGroup: invoice.paymentGroup || (isActivity ? 'kegiatan' : 'spp'),
+      paidDate: isPaid ? invoice.paidDate || new Date().toLocaleString('id-ID') : undefined,
+      paymentMethod: isPaid ? invoice.paymentMethod || 'Tunai / Kas Sekolah' : invoice.paymentMethod,
+      transactionRef: isPaid
+        ? invoice.transactionRef || `${isActivity ? 'KWT' : 'PAY'}-${Date.now().toString().slice(-6)}`
+        : invoice.transactionRef
+    };
+
+    setSppInvoices((prev) => [newInvoice, ...prev]);
+
+    addNotification({
+      title: isPaid
+        ? `${isActivity ? 'Kuitansi Kegiatan' : 'Pembayaran SPP'} Dicatat`
+        : `Tagihan ${isActivity ? 'Kegiatan' : 'SPP'} Baru`,
+      message: `${newInvoice.category} (${newInvoice.monthYear}) untuk ${newInvoice.studentName} sebesar Rp ${newInvoice.amount.toLocaleString('id-ID')}.`,
+      type: isPaid ? 'success' : 'info',
+      forRole: 'all',
+      linkTab: 'spp'
+    });
+    markEdited(
+      ['sppInvoices', 'notifications'],
+      `Tambah ${isActivity ? 'Pembayaran Kegiatan' : 'SPP'} (${newInvoice.studentName})`
+    );
+    return newInvoice;
+  };
+
+  const updateSppInvoice = (invoice: SppInvoice) => {
+    if (!isAccountOwner && currentUser.role === 'ortu') return;
+    const isActivity =
+      invoice.paymentGroup === 'kegiatan' ||
+      (!invoice.paymentGroup && !invoice.category.toLowerCase().includes('spp'));
+    const isPaid = invoice.status === 'LUNAS';
+    const normalized: SppInvoice = {
+      ...invoice,
+      paymentGroup: invoice.paymentGroup || (isActivity ? 'kegiatan' : 'spp'),
+      paidDate: isPaid ? invoice.paidDate || new Date().toLocaleString('id-ID') : undefined,
+      paymentMethod: isPaid ? invoice.paymentMethod || 'Tunai / Kas Sekolah' : undefined,
+      transactionRef: isPaid
+        ? invoice.transactionRef || `${isActivity ? 'KWT' : 'PAY'}-${Date.now().toString().slice(-6)}`
+        : invoice.transactionRef
+    };
+    setSppInvoices((prev) =>
+      prev.map((inv) => (inv.id === normalized.id ? normalized : inv))
+    );
+    markEdited(
+      ['sppInvoices'],
+      `Edit Data Pembayaran (${normalized.studentName} - ${normalized.category})`
+    );
+  };
+
+  const deleteSppInvoice = (invoiceId: string) => {
+    if (!isAccountOwner && currentUser.role === 'ortu') return;
+    setSppInvoices((prev) => prev.filter((inv) => inv.id !== invoiceId));
+    markEdited(['sppInvoices'], `Hapus Data Pembayaran (${invoiceId})`, {
+      deletedIds: { sppInvoices: [invoiceId] }
+    });
+  };
+
+  const deleteSppInvoicesBatch = (invoiceIds: string[]) => {
+    if ((!isAccountOwner && currentUser.role === 'ortu') || invoiceIds.length === 0) return;
+    const idSet = new Set(invoiceIds);
+    setSppInvoices((prev) => prev.filter((inv) => !idSet.has(inv.id)));
+    markEdited(
+      ['sppInvoices'],
+      `Hapus ${invoiceIds.length} Data Pembayaran`,
+      { deletedIds: { sppInvoices: invoiceIds } }
+    );
+  };
+
   const paySppInvoice = (
     invoiceId: string,
     method: SppInvoice['paymentMethod'],
-    ref?: string
+    ref?: string,
+    proof?: { url: string; fileName: string; fileType: string }
   ) => {
     if (!isAccountOwner && currentUser.role === 'ortu') return;
+    const nowLabel = new Date().toLocaleString('id-ID');
     setSppInvoices((prev) =>
       prev.map((inv) => {
         if (inv.id === invoiceId) {
           return {
             ...inv,
             status: 'LUNAS',
-            paidDate: new Date().toLocaleString('id-ID'),
+            paidDate: nowLabel,
             paymentMethod: method,
-            transactionRef: ref || `PAY-${Date.now().toString().slice(-6)}`
+            transactionRef: ref || `PAY-${Date.now().toString().slice(-6)}`,
+            ...(proof
+              ? {
+                  paymentProofUrl: proof.url,
+                  paymentProofName: proof.fileName,
+                  paymentProofType: proof.fileType,
+                  paymentProofUploadedAt: nowLabel
+                }
+              : {})
           };
         }
         return inv;
@@ -3580,21 +4473,98 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     );
 
     addNotification({
-      title: 'Pembayaran SPP Berhasil',
-      message: `Tagihan SPP ${invoiceId} berhasil dibayar via ${method}. Kuitansi resmi dapat diunduh sekarang.`,
+      title: 'Pembayaran Berhasil',
+      message: `Pembayaran ${invoiceId} berhasil dicatat via ${method}. Kuitansi resmi dapat diunduh sekarang.`,
       type: 'success',
       forRole: 'all',
       linkTab: 'spp'
     });
-    markEdited(['sppInvoices', 'notifications'], `Pembayaran SPP (${invoiceId})`);
+    markEdited(['sppInvoices', 'notifications'], `Pembayaran (${invoiceId})`);
+  };
+
+  const uploadSppPaymentProof = (
+    invoiceId: string,
+    proof: {
+      url: string;
+      fileName: string;
+      fileType: string;
+      paymentMethod?: SppInvoice['paymentMethod'];
+      markAsStatus?: SppInvoice['status'];
+      transactionRef?: string;
+    }
+  ) => {
+    const nowLabel = new Date().toLocaleString('id-ID');
+    const isParentUser = currentUser.role === 'ortu';
+    setSppInvoices((prev) =>
+      prev.map((inv) => {
+        if (inv.id !== invoiceId) return inv;
+        const nextStatus: SppInvoice['status'] = isParentUser
+          ? inv.status === 'LUNAS'
+            ? 'LUNAS'
+            : 'MENUNGGU VERIFIKASI'
+          : proof.markAsStatus || inv.status;
+        const isPaidNow = nextStatus === 'LUNAS';
+        return {
+          ...inv,
+          paymentProofUrl: proof.url,
+          paymentProofName: proof.fileName,
+          paymentProofType: proof.fileType,
+          paymentProofUploadedAt: nowLabel,
+          paymentMethod: proof.paymentMethod || inv.paymentMethod || (isPaidNow ? 'Transfer BSI' : inv.paymentMethod),
+          status: nextStatus,
+          paidDate: isPaidNow ? inv.paidDate || nowLabel : inv.paidDate,
+          transactionRef:
+            proof.transactionRef?.trim() ||
+            inv.transactionRef ||
+            (isPaidNow ? `TRF-${Date.now().toString().slice(-6)}` : inv.transactionRef)
+        };
+      })
+    );
+
+    addNotification({
+      title: 'Bukti Pembayaran Diunggah',
+      message: `Bukti pembayaran (${proof.fileName}) berhasil dilampirkan untuk transaksi ${invoiceId}.`,
+      type: 'info',
+      forRole: 'all',
+      linkTab: 'spp'
+    });
+    markEdited(['sppInvoices', 'notifications'], `Import Bukti Pembayaran (${invoiceId})`);
+  };
+
+  const removeSppPaymentProof = (invoiceId: string) => {
+    if (currentUser.role === 'ortu') return;
+    setSppInvoices((prev) =>
+      prev.map((inv) =>
+        inv.id === invoiceId
+          ? {
+              ...inv,
+              paymentProofUrl: undefined,
+              paymentProofName: undefined,
+              paymentProofType: undefined,
+              paymentProofUploadedAt: undefined
+            }
+          : inv
+      )
+    );
+    markEdited(['sppInvoices'], `Hapus Bukti Pembayaran (${invoiceId})`);
   };
 
   const verifySppInvoice = (invoiceId: string) => {
-    if (!isAccountOwner) return;
+    if (!isAccountOwner && currentUser.role === 'ortu') return;
     setSppInvoices((prev) =>
-      prev.map((inv) => (inv.id === invoiceId ? { ...inv, status: 'LUNAS' } : inv))
+      prev.map((inv) =>
+        inv.id === invoiceId
+          ? {
+              ...inv,
+              status: 'LUNAS',
+              paidDate: inv.paidDate || new Date().toLocaleString('id-ID'),
+              paymentMethod: inv.paymentMethod || 'Tunai / Kas Sekolah',
+              transactionRef: inv.transactionRef || `VER-${Date.now().toString().slice(-6)}`
+            }
+          : inv
+      )
     );
-    markEdited(['sppInvoices'], `Verifikasi SPP (${invoiceId})`);
+    markEdited(['sppInvoices'], `Verifikasi Pembayaran (${invoiceId})`);
   };
 
   // Chat (Guru/Staf & Pemilik Akun)
@@ -3650,6 +4620,41 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     markEdited(['announcements', 'notifications'], `Pengumuman (${newAnn.title})`);
   };
 
+  const updateAnnouncement = (id: string, updates: Partial<Omit<Announcement, 'id'>>) => {
+    if (!isAccountOwner) {
+      addNotification({
+        title: 'Akses Ditolak',
+        message: 'Hanya Pemilik Akun yang dapat mengedit pengumuman resmi sekolah.',
+        type: 'warning',
+        forRole: currentUser.role
+      });
+      return;
+    }
+    const target = announcements.find((a) => a.id === id);
+    if (!target) return;
+    setAnnouncements((prev) =>
+      prev.map((ann) => (ann.id === id ? { ...ann, ...updates } : ann))
+    );
+    markEdited(['announcements'], `Edit Pengumuman (${updates.title || target.title})`);
+  };
+
+  const deleteAnnouncement = (id: string) => {
+    if (!isAccountOwner) {
+      addNotification({
+        title: 'Akses Ditolak',
+        message: 'Hanya Pemilik Akun yang dapat menghapus pengumuman resmi sekolah.',
+        type: 'warning',
+        forRole: currentUser.role
+      });
+      return;
+    }
+    const target = announcements.find((a) => a.id === id);
+    setAnnouncements((prev) => prev.filter((ann) => ann.id !== id));
+    markEdited(['announcements'], `Hapus Pengumuman (${target?.title || id})`, {
+      deletedIds: { announcements: [id] }
+    });
+  };
+
   // Gallery (Hanya Pemilik Akun)
   const addGalleryItem = (item: Omit<GalleryItem, 'id' | 'date'>) => {
     if (!isAccountOwner) return;
@@ -3660,6 +4665,15 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     });
     setGallery((prev) => [{ ...item, id: `gal-${Date.now()}`, date }, ...prev]);
     markEdited(['gallery'], `Upload Galeri (${item.title})`);
+  };
+
+  const deleteGalleryItem = (itemId: string) => {
+    if (!isAccountOwner) return;
+    const target = gallery.find((g) => g.id === itemId);
+    setGallery((prev) => prev.filter((g) => g.id !== itemId));
+    markEdited(['gallery'], `Hapus Galeri (${target?.title || itemId})`, {
+      deletedIds: { gallery: [itemId] }
+    });
   };
 
   // Notifications
@@ -3700,7 +4714,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       const merged: SchoolProfile = {
         ...prev,
         ...updated,
-        workSchedule: normalizeWorkSchedule(updated.workSchedule || prev.workSchedule)
+        workSchedule: normalizeWorkSchedule(updated.workSchedule || prev.workSchedule),
+        shareSettings: normalizeShareSettings(updated.shareSettings || prev.shareSettings)
       };
       return merged;
     });
@@ -3721,6 +4736,22 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         ? 'Pengaturan Jam Kerja Senin-Jumat'
         : 'Pembaruan Profil Sekolah'
     );
+  };
+
+  // Share Settings Update (Dapat diatur oleh Pemilik Akun, Kepala Sekolah, Guru & Staf)
+  const updateShareSettings = (settings: Partial<ShareSettingsConfig>) => {
+    if (currentUser.role === 'ortu') return;
+    setSchoolProfile((prev) => {
+      const mergedShare = normalizeShareSettings({
+        ...(prev.shareSettings || DEFAULT_SHARE_SETTINGS),
+        ...settings
+      });
+      return {
+        ...prev,
+        shareSettings: mergedShare
+      };
+    });
+    markEdited(['schoolProfile'], 'Pengaturan Share WhatsApp Orang Tua');
   };
 
   // Leave & Permits Management (Pengajuan oleh Guru/Staf & Pemilik Akun; ACC/Edit/Hapus hanya Pemilik Akun)
@@ -3905,6 +4936,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       value={{
         schoolProfile,
         updateSchoolProfile,
+        updateShareSettings,
         currentUser,
         users,
         students,
@@ -3942,6 +4974,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         updateUserAvatar,
         changeOwnPassword,
         updateUserCredentials,
+        deleteUserAccount,
         getUserForTeacher,
         getUserForStaff,
         getUserForStudent,
@@ -3966,6 +4999,11 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         upsertTeacherAttendance,
         recordStudentAttendance,
         batchUpdateStudentAttendance,
+        updateStudentAttendanceRecord,
+        deleteStudentAttendanceRecord,
+        updateTeacherAttendanceEntry,
+        deleteTeacherAttendanceRecord,
+        bulkDeleteTeacherAttendanceGallery,
 
         // Halaqoh
         halaqohGroups,
@@ -3973,15 +5011,27 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         batchAssignHalaqoh,
         addHalaqohGroup,
         updateHalaqohGroup,
+        deleteHalaqohGroup,
         addHalaqohAssessment,
         updateHalaqohAssessment,
+        deleteHalaqohAssessment,
+        deleteHalaqohAssessmentsBatch,
 
+        addSppInvoice,
+        updateSppInvoice,
+        deleteSppInvoice,
+        deleteSppInvoicesBatch,
         paySppInvoice,
+        uploadSppPaymentProof,
+        removeSppPaymentProof,
         verifySppInvoice,
 
         sendChatMessage,
         addAnnouncement,
+        updateAnnouncement,
+        deleteAnnouncement,
         addGalleryItem,
+        deleteGalleryItem,
 
         addNotification,
         markNotificationAsRead,
@@ -4008,9 +5058,15 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         lastAutoSavedAt,
         lastActionLabel,
         realtimeConnected,
+        realtimeEnabled,
+        realtimeTransport,
+        isActivatingRealtime,
+        lastRealtimeActivatedAt,
         connectedClientsCount,
         lastSyncedEvent,
         databaseSyncInfo,
+        activateRealtimePortal,
+        toggleRealtimePortal,
         publishUpdates,
         saveDraftToServer,
         pullLatestPublished,

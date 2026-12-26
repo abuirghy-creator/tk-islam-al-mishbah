@@ -52,20 +52,20 @@ export const ParentTeacherChat: React.FC = () => {
   return (
     <div className="space-y-6">
       {/* Banner */}
-      <div className="bg-gradient-to-r from-emerald-800 to-teal-800 rounded-3xl p-6 text-white shadow-lg flex flex-col md:flex-row justify-between items-start md:items-center gap-4">
+      <div className="bg-gradient-to-r from-emerald-600 via-emerald-600 to-teal-600 rounded-3xl p-6 text-white shadow-lg border border-emerald-400/40 flex flex-col md:flex-row justify-between items-start md:items-center gap-4">
         <div>
           <div className="flex items-center gap-2 mb-1">
-            <span className="p-1.5 bg-emerald-700/80 rounded-lg text-amber-300">
+            <span className="p-1.5 bg-white/15 rounded-lg text-amber-200">
               <MessageSquare className="w-5 h-5" />
             </span>
-            <span className="text-xs uppercase font-bold tracking-wider text-amber-300">
+            <span className="text-xs uppercase font-bold tracking-wider text-amber-200">
               Komunikasi & Silaturahmi Terpadu
             </span>
           </div>
           <h2 className="text-xl sm:text-2xl font-extrabold">
             Interaksi Orang Tua & Guru (Chat Grup & Pribadi)
           </h2>
-          <p className="text-xs sm:text-sm text-emerald-100 max-w-xl mt-1">
+          <p className="text-xs sm:text-sm text-emerald-50 max-w-xl mt-1">
             Media koordinasi harian antara wali murid dan para pendidik melalui grup kelas resmi serta ruang pesan pribadi yang aman.
           </p>
         </div>

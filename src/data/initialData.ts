@@ -316,6 +316,7 @@ export const INITIAL_HALAQOH_GROUPS: HalaqohGroupInfo[] = [
     id: 'hlq-grp-1',
     name: 'Halaqoh 1 - Bintang (Juz Amma Awal)',
     shortName: 'Halaqoh 1 - Bintang',
+    mentorTeacherId: 'tch-1',
     mentorName: 'Ustadzah Fatimah Azzahra, S.Pd.I',
     mentorPhone: '0812-3456-7890',
     focus: 'Surah An-Nas s/d Al-Fil, Doa Sehari-hari & Karakter Qur\'ani',
@@ -328,6 +329,7 @@ export const INITIAL_HALAQOH_GROUPS: HalaqohGroupInfo[] = [
     id: 'hlq-grp-2',
     name: 'Halaqoh 2 - Cahaya (Tahfidz Juz 30)',
     shortName: 'Halaqoh 2 - Cahaya',
+    mentorTeacherId: 'tch-2',
     mentorName: 'Ustadz Ahmad Fauzi, S.Q',
     mentorPhone: '0813-8899-1122',
     focus: 'Penguatan Tahfidz Juz 30 (Al-Humazah s/d An-Naba) & Makhraj Huruf',
@@ -340,6 +342,7 @@ export const INITIAL_HALAQOH_GROUPS: HalaqohGroupInfo[] = [
     id: 'hlq-grp-3',
     name: 'Halaqoh 3 - Pelangi (Tilawati & Makhraj)',
     shortName: 'Halaqoh 3 - Pelangi',
+    mentorTeacherId: 'tch-3',
     mentorName: 'Ustadzah Nurul Hidayah, S.Pd',
     mentorPhone: '0819-2233-4455',
     focus: 'Tahsin Tilawati Cilik, Pelafalan Huruf Hijaiyah & Dengung (Ghunnah)',
@@ -352,6 +355,7 @@ export const INITIAL_HALAQOH_GROUPS: HalaqohGroupInfo[] = [
     id: 'hlq-grp-4',
     name: 'Halaqoh 4 - Mentari (Doa & Hadits Cilik)',
     shortName: 'Halaqoh 4 - Mentari',
+    mentorTeacherId: 'tch-4',
     mentorName: 'Ustadzah Anisa Maharani, S.Pd',
     mentorPhone: '0857-1122-3344',
     focus: 'Hafalan 10 Hadits Pilihan, Adab Islami & Doa Aktivitas Harian',
@@ -1147,41 +1151,23 @@ export const INITIAL_ANNOUNCEMENTS: Announcement[] = [
 
 export const INITIAL_GALLERY: GalleryItem[] = [
   {
-    id: 'gal-1',
-    title: 'Praktik Manasik Haji Cilik',
-    description: 'Keceriaan anak-anak TK Al Mishbah mengenakan pakaian ihram mengelilingi miniatur Ka\'bah dengan doa talbiyah merdu.',
-    date: '15 Oktober 2026',
-    type: 'photo',
-    mediaUrl: SCHOOL_ASSETS.manasik,
-    category: 'Manasik Haji'
-  },
-  {
     id: 'gal-2',
     title: 'Halaqoh Tahfidz Al-Qur\'an Cilik',
-    description: 'Suasana halaqoh pagi penuh kekhusyukan belajar makharijul huruf dan menghafal juz amma bersama ustadzah pembimbing.',
+    description: 'Suasana kegiatan halaqoh pagi penuh kekhusyukan belajar makharijul huruf dan menghafal juz amma bersama ustadzah pembimbing.',
     date: '18 Oktober 2026',
     type: 'photo',
     mediaUrl: SCHOOL_ASSETS.tahfidz,
-    category: 'Tahfidz'
+    category: 'Kegiatan'
   },
   {
     id: 'gal-3',
     title: 'Video Dokumentasi: Senam Ceria & Sholat Dhuha Berjamaah',
-    description: 'Video keceriaan santri cilik saat senam pagi dilanjutkan praktik wudhu dan sholat Dhuha mandiri.',
+    description: 'Video kegiatan keceriaan santri cilik saat senam pagi dilanjutkan praktik wudhu dan sholat Dhuha mandiri.',
     date: '20 Oktober 2026',
     type: 'video',
     mediaUrl: 'https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/ForBiggerBlazes.mp4',
     videoDuration: '02:45',
-    category: 'Kreativitas & Seni'
-  },
-  {
-    id: 'gal-4',
-    title: 'Pentas Seni Santri & Pameran Kaligrafi Warna-Warni',
-    description: 'Ajang unjuk bakat santri dalam melantunkan nasyid islami, pidato cilik 3 bahasa, dan lukisan kaligrafi jari.',
-    date: '08 Oktober 2026',
-    type: 'photo',
-    mediaUrl: 'https://images.unsplash.com/photo-1509062522246-3755977927d7?auto=format&fit=crop&w=800&q=80',
-    category: 'Pentas Siswa'
+    category: 'Kegiatan'
   }
 ];
 

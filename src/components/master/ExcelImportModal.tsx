@@ -232,7 +232,7 @@ export const ExcelImportModal: React.FC<ExcelImportModalProps> = ({
     <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-slate-950/70 backdrop-blur-xs animate-in fade-in duration-200">
       <div className="bg-white rounded-3xl shadow-2xl border border-slate-200 w-full max-w-4xl max-h-[92vh] flex flex-col overflow-hidden">
         {/* Header */}
-        <div className="px-6 py-4 bg-gradient-to-r from-emerald-800 to-teal-800 text-white flex items-center justify-between">
+        <div className="px-6 py-4 bg-gradient-to-r from-emerald-600 to-teal-600 text-white flex items-center justify-between">
           <div className="flex items-center gap-3">
             <div className="w-10 h-10 rounded-2xl bg-white/10 flex items-center justify-center text-amber-300">
               <FileSpreadsheet className="w-5 h-5" />
@@ -408,7 +408,7 @@ export const ExcelImportModal: React.FC<ExcelImportModalProps> = ({
                         ? 'bg-white text-emerald-800 shadow-xs'
                         : 'hover:text-slate-900'
                     }`}
-                    title="Perbarui jika NISN/NUPTK atau nama sudah ada, tambah jika belum"
+                    title="Perbarui jika Nomor Induk/NUPTK atau nama sudah ada, tambah jika belum"
                   >
                     Sinkronkan (Upsert)
                   </button>
@@ -477,7 +477,7 @@ export const ExcelImportModal: React.FC<ExcelImportModalProps> = ({
                           />
                         </th>
                         <th className="p-3">Nama Lengkap</th>
-                        <th className="p-3">{isStudent ? 'NISN' : 'NUPTK / NIP'}</th>
+                        <th className="p-3">{isStudent ? 'Nomor Induk' : 'NUPTK / NIP'}</th>
                         <th className="p-3">{isStudent ? 'Kelas' : 'Jabatan'}</th>
                         <th className="p-3">{isStudent ? 'Orang Tua / Wali' : 'No. HP'}</th>
                         <th className="p-3">{isStudent ? 'No HP Ortu' : 'Mata Pelajaran'}</th>

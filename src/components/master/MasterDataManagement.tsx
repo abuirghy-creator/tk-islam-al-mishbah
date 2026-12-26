@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { useApp } from '../../context/AppContext';
-import { Student, Teacher, Staff, HalaqohGroupInfo, StaffPosition, STAFF_POSITIONS } from '../../types';
+import { Student, Teacher, Staff, HalaqohGroupInfo, StaffPosition, STAFF_POSITIONS, User } from '../../types';
+import { resolveTeacherNameFromGroup } from '../../utils/reportSignatures';
 import {
   Users,
   GraduationCap,
@@ -42,12 +43,14 @@ import { compressImageFile } from '../../utils/imageCompressor';
 import {
   exportStudentsToExcel,
   exportTeachersToExcel,
+  exportStaffToExcel,
   downloadStudentExcelTemplate,
   downloadTeacherExcelTemplate
 } from '../../utils/excelHelper';
 
 export const MasterDataManagement: React.FC = () => {
   const {
+    schoolProfile,
     students,
     teachers,
     staff,
@@ -68,8 +71,11 @@ export const MasterDataManagement: React.FC = () => {
     batchAssignHalaqoh,
     addHalaqohGroup,
     updateHalaqohGroup,
+    deleteHalaqohGroup,
     currentUser,
     users,
+    updateUserCredentials,
+    deleteUserAccount,
     isAccountOwner,
     canEditSchoolData,
     canManageMasterData,
@@ -77,10 +83,14 @@ export const MasterDataManagement: React.FC = () => {
     getUserForStaff
   } = useApp();
 
-  const [activeTab, setActiveTab] = useState<'students' | 'halaqoh' | 'teachers' | 'staff'>('students');
+  const [activeTab, setActiveTab] = useState<'students' | 'halaqoh' | 'teachers' | 'staff' | 'users'>('students');
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedClassFilter, setSelectedClassFilter] = useState<string>('all');
   const [selectedHalaqohFilter, setSelectedHalaqohFilter] = useState<string>('all');
+  const [userRoleFilter, setUserRoleFilter] = useState<'all' | 'guru' | 'karyawan' | 'ortu'>('all');
+  const [editingUserAccount, setEditingUserAccount] = useState<User | null>(null);
+  const [userEditForm, setUserEditForm] = useState({ name: '', username: '', password: '' });
+  const [userFormError, setUserFormError] = useState<string | null>(null);
 
   // Halaqoh management states
   const [activeHalaqohCardId, setActiveHalaqohCardId] = useState<string>('all');
@@ -93,6 +103,7 @@ export const MasterDataManagement: React.FC = () => {
   const [halaqohForm, setHalaqohForm] = useState<Omit<HalaqohGroupInfo, 'id'>>({
     name: '',
     shortName: '',
+    mentorTeacherId: '',
     mentorName: '',
     mentorPhone: '',
     focus: '',
@@ -122,9 +133,10 @@ export const MasterDataManagement: React.FC = () => {
   const [teacherFormError, setTeacherFormError] = useState<string | null>(null);
   const [staffFormError, setStaffFormError] = useState<string | null>(null);
   const [deleteConfirmTarget, setDeleteConfirmTarget] = useState<{
-    kind: 'student' | 'students-batch' | 'teacher' | 'teachers-batch' | 'staff';
+    kind: 'student' | 'students-batch' | 'teacher' | 'teachers-batch' | 'staff' | 'user' | 'halaqoh-group';
     id?: string;
     ids?: string[];
+    groupName?: string;
     title: string;
     subtitle: string;
   } | null>(null);
@@ -331,7 +343,7 @@ export const MasterDataManagement: React.FC = () => {
         address: 'Jakarta',
         photoUrl: 'https://images.unsplash.com/photo-1543332164-6e82f355badc?auto=format&fit=crop&w=300&q=80',
         birthDate: '2020-04-10',
-        halaqohGroup: 'Halaqoh 1 (Fatimah)'
+        halaqohGroup: halaqohGroups[0]?.name || 'Belum Ditempatkan'
       });
     }
     setIsStudentModalOpen(true);
@@ -523,10 +535,12 @@ export const MasterDataManagement: React.FC = () => {
     if (deleteConfirmTarget.kind === 'student' && deleteConfirmTarget.id) {
       deleteStudent(deleteConfirmTarget.id);
       setSelectedStudentIds((prev) => prev.filter((id) => id !== deleteConfirmTarget.id));
+      setSelectedStudentIdsForHalaqoh((prev) => prev.filter((id) => id !== deleteConfirmTarget.id));
       setActionFeedback({ type: 'info', text: `${deleteConfirmTarget.title} berhasil dihapus.` });
     } else if (deleteConfirmTarget.kind === 'students-batch' && deleteConfirmTarget.ids) {
       deleteStudentsBatch(deleteConfirmTarget.ids);
       setSelectedStudentIds([]);
+      setSelectedStudentIdsForHalaqoh([]);
       setActionFeedback({
         type: 'info',
         text: `${deleteConfirmTarget.ids.length} data santri berhasil dihapus.`
@@ -544,6 +558,15 @@ export const MasterDataManagement: React.FC = () => {
       });
     } else if (deleteConfirmTarget.kind === 'staff' && deleteConfirmTarget.id) {
       deleteStaff(deleteConfirmTarget.id);
+      setActionFeedback({ type: 'info', text: `${deleteConfirmTarget.title} berhasil dihapus.` });
+    } else if (deleteConfirmTarget.kind === 'user' && deleteConfirmTarget.id) {
+      const res = deleteUserAccount(deleteConfirmTarget.id);
+      setActionFeedback({ type: res.success ? 'info' : 'error', text: res.message });
+    } else if (deleteConfirmTarget.kind === 'halaqoh-group' && deleteConfirmTarget.id) {
+      deleteHalaqohGroup(deleteConfirmTarget.id);
+      if (deleteConfirmTarget.groupName && selectedHalaqohFilter === deleteConfirmTarget.groupName) {
+        setSelectedHalaqohFilter('all');
+      }
       setActionFeedback({ type: 'info', text: `${deleteConfirmTarget.title} berhasil dihapus.` });
     }
     setDeleteConfirmTarget(null);
@@ -590,23 +613,47 @@ export const MasterDataManagement: React.FC = () => {
     return matchSearch && matchDuty;
   });
 
+  const handleExportStudentsExcel = () => {
+    exportStudentsToExcel(students, schoolProfile.name);
+    setActionFeedback({
+      type: 'success',
+      text: `Data Santri (${students.length} data) berhasil diekspor ke file Excel (.xlsx).`
+    });
+  };
+
+  const handleExportTeachersExcel = () => {
+    exportTeachersToExcel(teachers, schoolProfile.name);
+    setActionFeedback({
+      type: 'success',
+      text: `Data Guru (${teachers.length} data) berhasil diekspor ke file Excel (.xlsx).`
+    });
+  };
+
+  const handleExportStaffExcel = () => {
+    exportStaffToExcel(staff, schoolProfile.name);
+    setActionFeedback({
+      type: 'success',
+      text: `Data Karyawan / Pegawai (${staff.length} data) berhasil diekspor ke file Excel (.xlsx).`
+    });
+  };
+
   return (
     <div className="space-y-6">
       {/* Top Banner */}
-      <div className="bg-gradient-to-r from-emerald-800 to-teal-800 rounded-3xl p-6 text-white shadow-lg flex flex-col md:flex-row justify-between items-start md:items-center gap-4">
+      <div className="bg-gradient-to-r from-emerald-600 via-emerald-600 to-teal-600 rounded-3xl p-6 text-white shadow-lg border border-emerald-400/40 flex flex-col md:flex-row justify-between items-start md:items-center gap-4">
         <div>
           <div className="flex items-center gap-2 mb-1">
-            <span className="p-1.5 bg-emerald-700/80 rounded-lg text-emerald-200">
+            <span className="p-1.5 bg-white/15 rounded-lg text-amber-200">
               <Users className="w-5 h-5" />
             </span>
-            <span className="text-xs uppercase font-bold tracking-wider text-emerald-200">
+            <span className="text-xs uppercase font-bold tracking-wider text-emerald-50">
               Pangkalan Data Induk Sekolah (CRUD)
             </span>
           </div>
           <h2 className="text-xl sm:text-2xl font-extrabold">
             Manajemen Data Guru, Pegawai, Murid & Halaqoh
           </h2>
-          <p className="text-xs sm:text-sm text-emerald-100 max-w-xl mt-1">
+          <p className="text-xs sm:text-sm text-emerald-50 max-w-xl mt-1">
             Kelola, tambah, perbarui, atur kelompok halaqoh kelas, dan upload file Excel data santri yang otomatis terhubung ke sistem presensi.
           </p>
         </div>
@@ -637,12 +684,12 @@ export const MasterDataManagement: React.FC = () => {
               </button>
             )}
             <button
-              onClick={() => exportStudentsToExcel(students)}
-              className="px-3 py-2.5 bg-emerald-900/80 hover:bg-emerald-900 text-emerald-100 font-bold text-xs rounded-xl border border-emerald-600/60 transition-all flex items-center gap-1.5 cursor-pointer"
-              title="Unduh seluruh data murid ke Excel (.xlsx)"
+              onClick={handleExportStudentsExcel}
+              className="px-3 py-2.5 bg-white/15 hover:bg-white/25 text-white font-bold text-xs rounded-xl border border-white/30 transition-all flex items-center gap-1.5 cursor-pointer"
+              title="Unduh seluruh data santri ke Excel (.xlsx)"
             >
-              <Download className="w-3.5 h-3.5 text-emerald-300" />
-              <span>Ekspor</span>
+              <Download className="w-3.5 h-3.5 text-amber-200" />
+              <span>Export Excel Santri</span>
             </button>
             <button
               onClick={() => {
@@ -699,12 +746,12 @@ export const MasterDataManagement: React.FC = () => {
               </button>
             )}
             <button
-              onClick={() => exportStudentsToExcel(students)}
-              className="px-3 py-2.5 bg-emerald-900/80 hover:bg-emerald-900 text-emerald-100 font-bold text-xs rounded-xl border border-emerald-600/60 transition-all flex items-center gap-1.5 cursor-pointer"
+              onClick={handleExportStudentsExcel}
+              className="px-3 py-2.5 bg-white/15 hover:bg-white/25 text-white font-bold text-xs rounded-xl border border-white/30 transition-all flex items-center gap-1.5 cursor-pointer"
               title="Unduh data pembagian santri per halaqoh ke Excel"
             >
-              <Download className="w-3.5 h-3.5 text-emerald-300" />
-              <span>Ekspor Excel</span>
+              <Download className="w-3.5 h-3.5 text-amber-200" />
+              <span>Export Excel Santri</span>
             </button>
             {canManageMasterData ? (
               <button
@@ -713,8 +760,9 @@ export const MasterDataManagement: React.FC = () => {
                   setHalaqohForm({
                     name: '',
                     shortName: '',
-                    mentorName: '',
-                    mentorPhone: '',
+                    mentorTeacherId: teachers[0]?.id || '',
+                    mentorName: teachers[0]?.name || '',
+                    mentorPhone: teachers[0]?.phone || '',
                     focus: '',
                     targetLevel: '',
                     room: '',
@@ -763,12 +811,12 @@ export const MasterDataManagement: React.FC = () => {
               </button>
             )}
             <button
-              onClick={() => exportTeachersToExcel(teachers)}
-              className="px-3 py-2.5 bg-emerald-900/80 hover:bg-emerald-900 text-emerald-100 font-bold text-xs rounded-xl border border-emerald-600/60 transition-all flex items-center gap-1.5 cursor-pointer"
+              onClick={handleExportTeachersExcel}
+              className="px-3 py-2.5 bg-white/15 hover:bg-white/25 text-white font-bold text-xs rounded-xl border border-white/30 transition-all flex items-center gap-1.5 cursor-pointer"
               title="Unduh seluruh data guru ke Excel (.xlsx)"
             >
-              <Download className="w-3.5 h-3.5 text-emerald-300" />
-              <span>Ekspor</span>
+              <Download className="w-3.5 h-3.5 text-amber-200" />
+              <span>Export Excel Guru</span>
             </button>
             {canManageMasterData ? (
               <button
@@ -789,23 +837,82 @@ export const MasterDataManagement: React.FC = () => {
           </div>
         )}
         {activeTab === 'staff' && (
-          canEditSchoolData ? (
+          <div className="flex flex-wrap items-center gap-2">
             <button
-              onClick={() => handleOpenStaffModal()}
-              className="px-4 py-2.5 bg-amber-500 hover:bg-amber-600 text-slate-950 font-bold text-xs rounded-xl shadow-md transition-all flex items-center gap-2 cursor-pointer"
+              onClick={handleExportStaffExcel}
+              className="px-3 py-2.5 bg-white/15 hover:bg-white/25 text-white font-bold text-xs rounded-xl border border-white/30 transition-all flex items-center gap-1.5 cursor-pointer"
+              title="Unduh seluruh data karyawan / pegawai ke Excel (.xlsx)"
             >
-              <Plus className="w-4 h-4" /> Tambah Pegawai Baru
+              <Download className="w-3.5 h-3.5 text-amber-200" />
+              <span>Export Excel Karyawan</span>
             </button>
-          ) : (
-            <button
-              disabled
-              className="px-3.5 py-2.5 bg-slate-700/40 text-slate-300/60 font-bold text-xs rounded-xl border border-slate-600/40 flex items-center gap-1.5 cursor-not-allowed"
-              title="Tambah pegawai hanya dapat dilakukan oleh Pemilik Akun"
-            >
-              <Lock className="w-3.5 h-3.5" /> Tambah Pegawai (Terkunci)
-            </button>
-          )
+            {canEditSchoolData ? (
+              <button
+                onClick={() => handleOpenStaffModal()}
+                className="px-4 py-2.5 bg-amber-500 hover:bg-amber-600 text-slate-950 font-bold text-xs rounded-xl shadow-md transition-all flex items-center gap-2 cursor-pointer"
+              >
+                <Plus className="w-4 h-4" /> Tambah Pegawai Baru
+              </button>
+            ) : (
+              <button
+                disabled
+                className="px-3.5 py-2.5 bg-slate-700/40 text-slate-300/60 font-bold text-xs rounded-xl border border-slate-600/40 flex items-center gap-1.5 cursor-not-allowed"
+                title="Tambah pegawai hanya dapat dilakukan oleh Pemilik Akun"
+              >
+                <Lock className="w-3.5 h-3.5" /> Tambah Pegawai (Terkunci)
+              </button>
+            )}
+          </div>
         )}
+      </div>
+
+      {/* Separate Excel Export Center for Santri, Guru, Karyawan */}
+      <div className="bg-white rounded-2xl p-4 border border-emerald-200/80 shadow-xs flex flex-col lg:flex-row items-start lg:items-center justify-between gap-3.5">
+        <div className="flex items-center gap-3">
+          <div className="w-10 h-10 rounded-xl bg-emerald-100 text-emerald-700 flex items-center justify-center shrink-0 border border-emerald-200">
+            <FileSpreadsheet className="w-5 h-5" />
+          </div>
+          <div>
+            <h3 className="text-xs sm:text-sm font-extrabold text-slate-800">
+              Export Data ke Excel (.xlsx) Secara Terpisah
+            </h3>
+            <p className="text-[11px] text-slate-500 mt-0.5">
+              Unduh file Excel masing-masing untuk data Santri, Guru, dan Karyawan sesuai kebutuhan administrasi sekolah.
+            </p>
+          </div>
+        </div>
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 w-full lg:w-auto shrink-0">
+          <button
+            type="button"
+            onClick={handleExportStudentsExcel}
+            className="px-3.5 py-2.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-extrabold shadow-xs transition-all flex items-center justify-center gap-2 cursor-pointer"
+            title="Unduh file Excel khusus Data Santri (.xlsx)"
+          >
+            <GraduationCap className="w-4 h-4 text-emerald-100 shrink-0" />
+            <span>Export Santri ({students.length})</span>
+            <Download className="w-3.5 h-3.5 text-emerald-200 shrink-0" />
+          </button>
+          <button
+            type="button"
+            onClick={handleExportTeachersExcel}
+            className="px-3.5 py-2.5 bg-teal-600 hover:bg-teal-700 text-white rounded-xl text-xs font-extrabold shadow-xs transition-all flex items-center justify-center gap-2 cursor-pointer"
+            title="Unduh file Excel khusus Data Guru (.xlsx)"
+          >
+            <Users className="w-4 h-4 text-teal-100 shrink-0" />
+            <span>Export Guru ({teachers.length})</span>
+            <Download className="w-3.5 h-3.5 text-teal-200 shrink-0" />
+          </button>
+          <button
+            type="button"
+            onClick={handleExportStaffExcel}
+            className="px-3.5 py-2.5 bg-sky-600 hover:bg-sky-700 text-white rounded-xl text-xs font-extrabold shadow-xs transition-all flex items-center justify-center gap-2 cursor-pointer"
+            title="Unduh file Excel khusus Data Karyawan / Pegawai (.xlsx)"
+          >
+            <Briefcase className="w-4 h-4 text-sky-100 shrink-0" />
+            <span>Export Karyawan ({staff.length})</span>
+            <Download className="w-3.5 h-3.5 text-sky-200 shrink-0" />
+          </button>
+        </div>
       </div>
 
       {/* Permission Status Banner */}
@@ -928,6 +1035,17 @@ export const MasterDataManagement: React.FC = () => {
               <Briefcase className="w-4 h-4 text-emerald-600" />
               Data Pegawai ({staff.length})
             </button>
+            <button
+              onClick={() => setActiveTab('users')}
+              className={`flex-1 sm:flex-none px-3.5 py-2 rounded-xl text-xs font-bold transition-all flex items-center justify-center gap-1.5 cursor-pointer ${
+                activeTab === 'users'
+                  ? 'bg-white text-emerald-900 shadow-xs'
+                  : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              <KeyRound className="w-4 h-4 text-emerald-600" />
+              User Name ({users.length})
+            </button>
           </div>
 
           <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto">
@@ -957,6 +1075,7 @@ export const MasterDataManagement: React.FC = () => {
                       {g.shortName}
                     </option>
                   ))}
+                  <option value="Belum Ditempatkan">Belum Ditempatkan</option>
                 </select>
               </>
             )}
@@ -967,7 +1086,7 @@ export const MasterDataManagement: React.FC = () => {
                 type="text"
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
-                placeholder="Cari santri, NISN, halaqoh..."
+                placeholder="Cari santri, Nomor Induk, halaqoh..."
                 className="w-full pl-9 pr-4 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs focus:outline-emerald-600"
               />
             </div>
@@ -986,7 +1105,7 @@ export const MasterDataManagement: React.FC = () => {
                 <div>
                   <span className="font-extrabold text-emerald-950">Isi Data Siswa Otomatis via Excel:</span>
                   <p className="text-[11px] text-emerald-700">
-                    Upload file Excel (.xlsx / .csv) berisi nama, kelas, NISN, dan kontak wali murid. Data langsung terisi otomatis.
+                    Upload file Excel (.xlsx / .csv) berisi nama, kelas, Nomor Induk, dan kontak wali murid. Data langsung terisi otomatis.
                   </p>
                 </div>
               </div>
@@ -1085,7 +1204,7 @@ export const MasterDataManagement: React.FC = () => {
                     </th>
                   )}
                   <th className="py-3 px-4">Santri</th>
-                  <th className="py-3 px-4">NIS / NISN</th>
+                  <th className="py-3 px-4">Nomor Induk</th>
                   <th className="py-3 px-4">Kelas</th>
                   <th className="py-3 px-4">Wali Murid</th>
                   <th className="py-3 px-4">Halaqoh</th>
@@ -1151,7 +1270,7 @@ export const MasterDataManagement: React.FC = () => {
                     </td>
                     <td className="py-3 px-4 font-mono">
                       <div className="font-bold text-emerald-800">{std.id}</div>
-                      <div className="text-[10px] text-slate-400">NISN: {std.nisn}</div>
+                      <div className="text-[10px] text-slate-400">Nomor Induk: {std.nisn}</div>
                     </td>
                     <td className="py-3 px-4">
                       <span className="px-2 py-0.5 rounded-md bg-emerald-100 text-emerald-800 font-bold text-[10px]">
@@ -1243,7 +1362,7 @@ export const MasterDataManagement: React.FC = () => {
                                   kind: 'student',
                                   id: std.id,
                                   title: `Data Santri: ${std.name}`,
-                                  subtitle: `Kelas ${std.className} • NISN ${std.nisn}`
+                                  subtitle: `Kelas ${std.className} • Nomor Induk ${std.nisn}`
                                 })
                               }
                               className="px-2.5 py-1 bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 rounded-lg transition-colors flex items-center gap-1 font-bold text-[10px] cursor-pointer"
@@ -1308,8 +1427,9 @@ export const MasterDataManagement: React.FC = () => {
                     setHalaqohForm({
                       name: '',
                       shortName: '',
-                      mentorName: '',
-                      mentorPhone: '',
+                      mentorTeacherId: teachers[0]?.id || '',
+                      mentorName: teachers[0]?.name || '',
+                      mentorPhone: teachers[0]?.phone || '',
                       focus: '',
                       targetLevel: '',
                       room: '',
@@ -1371,7 +1491,10 @@ export const MasterDataManagement: React.FC = () => {
 
                     <div className="text-[11px] text-slate-600 space-y-1 pt-1 border-t border-slate-100">
                       <div>
-                        Musyrif: <strong className="text-slate-900">{grp.mentorName}</strong>
+                        Guru Pengampu:{' '}
+                        <strong className="text-slate-900">
+                          {resolveTeacherNameFromGroup(grp, teachers) || grp.mentorName}
+                        </strong>
                       </div>
                       <div className="text-[10px] text-slate-500 line-clamp-1">
                         📍 {grp.room} • {grp.scheduleTime}
@@ -1387,29 +1510,57 @@ export const MasterDataManagement: React.FC = () => {
                       {isSelectedCard ? '✓ Filter Aktif' : 'Klik untuk filter'}
                     </span>
                     {canManageMasterData ? (
-                      <button
-                        type="button"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          setEditingHalaqoh(grp);
-                          setHalaqohForm({
-                            name: grp.name,
-                            shortName: grp.shortName,
-                            mentorName: grp.mentorName,
-                            mentorPhone: grp.mentorPhone || '',
-                            focus: grp.focus,
-                            targetLevel: grp.targetLevel,
-                            room: grp.room,
-                            scheduleTime: grp.scheduleTime,
-                            color: grp.color
-                          });
-                          setIsHalaqohModalOpen(true);
-                        }}
-                        className="text-emerald-700 hover:text-emerald-900 font-bold hover:underline flex items-center gap-1 cursor-pointer"
-                      >
-                        <Edit2 className="w-3 h-3" />
-                        <span>Edit Info</span>
-                      </button>
+                      <div className="flex items-center gap-2.5">
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            const matchedTeacher =
+                              (grp.mentorTeacherId && teachers.find((t) => t.id === grp.mentorTeacherId)) ||
+                              teachers.find(
+                                (t) => t.name.trim().toLowerCase() === grp.mentorName.trim().toLowerCase()
+                              );
+                            setEditingHalaqoh(grp);
+                            setHalaqohForm({
+                              name: grp.name,
+                              shortName: grp.shortName,
+                              mentorTeacherId: matchedTeacher?.id || grp.mentorTeacherId || '',
+                              mentorName: matchedTeacher?.name || grp.mentorName,
+                              mentorPhone: grp.mentorPhone || matchedTeacher?.phone || '',
+                              focus: grp.focus,
+                              targetLevel: grp.targetLevel,
+                              room: grp.room,
+                              scheduleTime: grp.scheduleTime,
+                              color: grp.color
+                            });
+                            setIsHalaqohModalOpen(true);
+                          }}
+                          className="text-emerald-700 hover:text-emerald-900 font-bold hover:underline flex items-center gap-1 cursor-pointer"
+                        >
+                          <Edit2 className="w-3 h-3" />
+                          <span>Edit</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setDeleteConfirmTarget({
+                              kind: 'halaqoh-group',
+                              id: grp.id,
+                              groupName: grp.name,
+                              title: `Kelompok ${grp.shortName || grp.name}`,
+                              subtitle:
+                                countInGroup > 0
+                                  ? `${countInGroup} santri di kelompok ini akan diubah status penempatannya ke "Belum Ditempatkan".`
+                                  : `Pengampu: ${resolveTeacherNameFromGroup(grp, teachers) || grp.mentorName}`
+                            });
+                          }}
+                          className="text-rose-600 hover:text-rose-800 font-bold hover:underline flex items-center gap-1 cursor-pointer"
+                        >
+                          <Trash2 className="w-3 h-3" />
+                          <span>Hapus</span>
+                        </button>
+                      </div>
                     ) : (
                       <span
                         className="text-slate-400 font-semibold text-[10px] flex items-center gap-1"
@@ -1428,7 +1579,7 @@ export const MasterDataManagement: React.FC = () => {
           {/* Santri Roster & Batch Organizer */}
           <div className="bg-white rounded-3xl border border-slate-200 overflow-hidden shadow-xs space-y-4 p-5">
             <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 border-b border-slate-100 pb-3">
-              <div className="flex items-center gap-2">
+              <div className="flex items-center gap-2 flex-wrap">
                 <Users className="w-4 h-4 text-emerald-700" />
                 <h4 className="text-sm font-bold text-slate-900">
                   Daftar Santri & Penempatan Kelompok Halaqoh
@@ -1438,30 +1589,42 @@ export const MasterDataManagement: React.FC = () => {
                 </span>
               </div>
 
-              {/* Reset filter button if active */}
-              {(selectedHalaqohFilter !== 'all' || selectedClassFilter !== 'all') && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    setSelectedHalaqohFilter('all');
-                    setSelectedClassFilter('all');
-                  }}
-                  className="text-xs text-rose-600 font-semibold hover:underline cursor-pointer"
-                >
-                  ✕ Reset Filter
-                </button>
-              )}
+              <div className="flex items-center gap-2.5 flex-wrap">
+                {/* Reset filter button if active */}
+                {(selectedHalaqohFilter !== 'all' || selectedClassFilter !== 'all') && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSelectedHalaqohFilter('all');
+                      setSelectedClassFilter('all');
+                    }}
+                    className="text-xs text-rose-600 font-semibold hover:underline cursor-pointer"
+                  >
+                    ✕ Reset Filter
+                  </button>
+                )}
+                {canManageMasterData && (
+                  <button
+                    type="button"
+                    onClick={() => handleOpenStudentModal()}
+                    className="px-3 py-1.5 bg-emerald-700 hover:bg-emerald-800 text-white rounded-xl text-xs font-bold shadow-2xs transition-all flex items-center gap-1.5 cursor-pointer"
+                  >
+                    <Plus className="w-3.5 h-3.5" />
+                    <span>Tambah Santri</span>
+                  </button>
+                )}
+              </div>
             </div>
 
             {/* Batch Action Bar (Appears when students are selected) */}
             {canManageMasterData && selectedStudentIdsForHalaqoh.length > 0 && (
-              <div className="p-3.5 bg-emerald-50 border border-emerald-300 rounded-2xl flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 animate-in fade-in duration-150">
+              <div className="p-3.5 bg-emerald-50 border border-emerald-300 rounded-2xl flex flex-col lg:flex-row items-start lg:items-center justify-between gap-3 animate-in fade-in duration-150">
                 <div className="flex items-center gap-2 text-xs font-bold text-emerald-950">
                   <CheckSquare className="w-4 h-4 text-emerald-700" />
-                  <span>{selectedStudentIdsForHalaqoh.length} santri terpilih untuk pemindahan massal</span>
+                  <span>{selectedStudentIdsForHalaqoh.length} santri terpilih untuk pindah halaqoh atau hapus massal</span>
                 </div>
 
-                <div className="flex items-center gap-2 w-full sm:w-auto">
+                <div className="flex flex-wrap items-center gap-2 w-full lg:w-auto">
                   <select
                     value={targetHalaqohForBatch}
                     onChange={(e) => setTargetHalaqohForBatch(e.target.value)}
@@ -1473,6 +1636,7 @@ export const MasterDataManagement: React.FC = () => {
                         {g.name} ({g.mentorName})
                       </option>
                     ))}
+                    <option value="Belum Ditempatkan">Belum Ditempatkan (Kosongkan)</option>
                   </select>
 
                   <button
@@ -1491,6 +1655,22 @@ export const MasterDataManagement: React.FC = () => {
                     }`}
                   >
                     Terapkan
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setDeleteConfirmTarget({
+                        kind: 'students-batch',
+                        ids: selectedStudentIdsForHalaqoh,
+                        title: `Hapus ${selectedStudentIdsForHalaqoh.length} Santri Terpilih`,
+                        subtitle: 'Semua data santri beserta akun wali murid terkait akan dihapus dari sistem.'
+                      })
+                    }
+                    className="px-3.5 py-2 bg-rose-600 hover:bg-rose-700 text-white rounded-xl text-xs font-bold flex items-center gap-1.5 shadow-xs cursor-pointer"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                    <span>Hapus Terpilih ({selectedStudentIdsForHalaqoh.length})</span>
                   </button>
 
                   <button
@@ -1603,7 +1783,7 @@ export const MasterDataManagement: React.FC = () => {
                               <div>
                                 <div className="font-bold text-slate-900">{std.name}</div>
                                 <div className="text-[10px] text-slate-400">
-                                  NISN: {std.nisn} • ({std.gender === 'L' ? 'L' : 'P'})
+                                  Nomor Induk: {std.nisn} • ({std.gender === 'L' ? 'L' : 'P'})
                                 </div>
                               </div>
                             </div>
@@ -1641,17 +1821,44 @@ export const MasterDataManagement: React.FC = () => {
                             <div className="text-[10px] text-slate-400 font-mono">{std.parentPhone}</div>
                           </td>
                           <td className="py-3 px-4 text-right">
-                            <div className="flex items-center justify-end gap-1.5">
+                            <div className="flex items-center justify-end gap-1.5 flex-wrap">
                               {canManageMasterData && (
-                                <button
-                                  type="button"
-                                  onClick={() => setQuickHalaqohStudent(std)}
-                                  className="px-2.5 py-1 bg-white hover:bg-emerald-50 text-emerald-800 border border-emerald-300 rounded-lg text-[11px] font-bold transition-colors flex items-center gap-1 shadow-2xs cursor-pointer"
-                                  title="Pindahkan Halaqoh Santri"
-                                >
-                                  <ArrowRightLeft className="w-3 h-3 text-emerald-600" />
-                                  <span>Pindah Halaqoh</span>
-                                </button>
+                                <>
+                                  <button
+                                    type="button"
+                                    onClick={() => setQuickHalaqohStudent(std)}
+                                    className="px-2.5 py-1 bg-white hover:bg-emerald-50 text-emerald-800 border border-emerald-300 rounded-lg text-[11px] font-bold transition-colors flex items-center gap-1 shadow-2xs cursor-pointer"
+                                    title="Pindahkan Halaqoh Santri"
+                                  >
+                                    <ArrowRightLeft className="w-3 h-3 text-emerald-600" />
+                                    <span>Pindah</span>
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => handleOpenStudentModal(std)}
+                                    className="px-2.5 py-1 bg-blue-50 hover:bg-blue-100 text-blue-700 border border-blue-200 rounded-lg text-[10px] font-bold transition-colors flex items-center gap-1 cursor-pointer"
+                                    title="Edit Data & Penempatan Santri"
+                                  >
+                                    <Edit2 className="w-3 h-3" />
+                                    <span>Edit</span>
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      setDeleteConfirmTarget({
+                                        kind: 'student',
+                                        id: std.id,
+                                        title: std.name,
+                                        subtitle: `Nomor Induk: ${std.nisn} • Kelas ${std.className} • ${std.halaqohGroup}`
+                                      })
+                                    }
+                                    className="px-2.5 py-1 bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 rounded-lg text-[10px] font-bold transition-colors flex items-center gap-1 cursor-pointer"
+                                    title="Hapus Data Santri"
+                                  >
+                                    <Trash2 className="w-3 h-3" />
+                                    <span>Hapus</span>
+                                  </button>
+                                </>
                               )}
                               <button
                                 type="button"
@@ -2194,6 +2401,153 @@ export const MasterDataManagement: React.FC = () => {
           </div>
         </div>
       )}
+
+      {/* TAB 5: MANAJEMEN USER NAME & AKUN LOGIN */}
+      {activeTab === 'users' && (
+        <div className="space-y-4">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-slate-50/80 border border-slate-200 rounded-2xl p-3.5">
+            <div className="flex flex-wrap items-center gap-1.5 text-xs font-bold">
+              {[
+                { key: 'all', label: `Semua (${users.length})` },
+                {
+                  key: 'guru',
+                  label: `Guru (${users.filter((u) => u.role === 'guru' || u.role === 'kepala_sekolah').length})`
+                },
+                {
+                  key: 'karyawan',
+                  label: `Karyawan (${users.filter((u) => u.role === 'pegawai' || u.role === 'admin').length})`
+                },
+                {
+                  key: 'ortu',
+                  label: `Wali Murid (${users.filter((u) => u.role === 'ortu').length})`
+                }
+              ].map((t) => (
+                <button
+                  key={t.key}
+                  type="button"
+                  onClick={() => setUserRoleFilter(t.key as typeof userRoleFilter)}
+                  className={`px-3 py-1.5 rounded-xl transition-colors cursor-pointer ${
+                    userRoleFilter === t.key
+                      ? 'bg-emerald-700 text-white shadow-2xs'
+                      : 'bg-white text-slate-700 border border-slate-200 hover:bg-slate-100'
+                  }`}
+                >
+                  {t.label}
+                </button>
+              ))}
+            </div>
+            <span className="text-[11px] text-slate-500">
+              Kelola, edit nama tampilan, ubah <strong>User Name</strong>, atau hapus akun yang sudah tidak digunakan.
+            </span>
+          </div>
+
+          <div className="overflow-x-auto bg-white rounded-2xl border border-slate-200">
+            <table className="w-full text-left text-xs">
+              <thead className="bg-slate-50 text-slate-600 uppercase font-bold text-[10px] tracking-wider border-b border-slate-200">
+                <tr>
+                  <th className="py-3 px-4">Nama Pengguna</th>
+                  <th className="py-3 px-4">User Name</th>
+                  <th className="py-3 px-4">Peran / Jabatan</th>
+                  <th className="py-3 px-4 text-right">Edit / Hapus</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100">
+                {users
+                  .filter((u) => {
+                    if (userRoleFilter === 'guru' && u.role !== 'guru' && u.role !== 'kepala_sekolah') return false;
+                    if (userRoleFilter === 'karyawan' && u.role !== 'pegawai' && u.role !== 'admin') return false;
+                    if (userRoleFilter === 'ortu' && u.role !== 'ortu') return false;
+                    if (!q) return true;
+                    return (
+                      u.name.toLowerCase().includes(q) ||
+                      u.username.toLowerCase().includes(q) ||
+                      (u.position && u.position.toLowerCase().includes(q))
+                    );
+                  })
+                  .map((u) => {
+                    const isProtectedOwner = Boolean(u.isOwner || u.role === 'owner' || u.id === currentUser.id);
+                    return (
+                      <tr key={u.id} className="hover:bg-slate-50/70">
+                        <td className="py-3 px-4">
+                          <div className="flex items-center gap-2.5">
+                            <img
+                              src={u.avatarUrl}
+                              alt={u.name}
+                              className="w-9 h-9 rounded-xl object-cover border border-emerald-200 shrink-0"
+                            />
+                            <div>
+                              <div className="font-bold text-slate-900">{u.name}</div>
+                              <div className="text-[10px] text-slate-500">{u.email || '-'}</div>
+                            </div>
+                          </div>
+                        </td>
+                        <td className="py-3 px-4 font-mono font-bold text-emerald-800">
+                          @{u.username}
+                        </td>
+                        <td className="py-3 px-4 text-slate-700">
+                          {u.position || u.role}
+                        </td>
+                        <td className="py-3 px-4 text-right">
+                          <div className="flex items-center justify-end gap-1.5">
+                            {canEditSchoolData ? (
+                              <>
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setUserFormError(null);
+                                    setEditingUserAccount(u);
+                                    setUserEditForm({
+                                      name: u.name,
+                                      username: u.username,
+                                      password: ''
+                                    });
+                                  }}
+                                  className="px-2.5 py-1 bg-blue-50 hover:bg-blue-100 text-blue-700 border border-blue-200 rounded-lg font-bold text-[10px] flex items-center gap-1 cursor-pointer"
+                                >
+                                  <Edit2 className="w-3 h-3" />
+                                  <span>Edit</span>
+                                </button>
+                                <button
+                                  type="button"
+                                  disabled={isProtectedOwner}
+                                  onClick={() =>
+                                    setDeleteConfirmTarget({
+                                      kind: 'user',
+                                      id: u.id,
+                                      title: `User Name: @${u.username}`,
+                                      subtitle: `${u.name} • Akun login ini akan dihapus dari sistem.`
+                                    })
+                                  }
+                                  className={`px-2.5 py-1 rounded-lg font-bold text-[10px] flex items-center gap-1 ${
+                                    isProtectedOwner
+                                      ? 'bg-slate-100 text-slate-400 border border-slate-200 cursor-not-allowed'
+                                      : 'bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 cursor-pointer'
+                                  }`}
+                                  title={
+                                    isProtectedOwner
+                                      ? 'Akun Pemilik atau akun yang sedang login tidak dapat dihapus'
+                                      : 'Hapus User Name'
+                                  }
+                                >
+                                  <Trash2 className="w-3 h-3" />
+                                  <span>Hapus</span>
+                                </button>
+                              </>
+                            ) : (
+                              <span className="p-1.5 text-slate-300">
+                                <Lock className="w-4 h-4" />
+                              </span>
+                            )}
+                          </div>
+                        </td>
+                      </tr>
+                    );
+                  })}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
       </div>
 
       {/* STUDENT ADD/EDIT MODAL */}
@@ -2312,7 +2666,7 @@ export const MasterDataManagement: React.FC = () => {
 
               <div className="grid grid-cols-3 gap-3">
                 <div>
-                  <label className="block font-bold text-slate-700 mb-1">NISN</label>
+                  <label className="block font-bold text-slate-700 mb-1">Nomor Induk</label>
                   <input
                     type="text"
                     required
@@ -2385,6 +2739,12 @@ export const MasterDataManagement: React.FC = () => {
                       {g.name} ({g.mentorName})
                     </option>
                   ))}
+                  {studentForm.halaqohGroup &&
+                    studentForm.halaqohGroup !== 'Belum Ditempatkan' &&
+                    !halaqohGroups.some((g) => g.name === studentForm.halaqohGroup) && (
+                      <option value={studentForm.halaqohGroup}>{studentForm.halaqohGroup}</option>
+                    )}
+                  <option value="Belum Ditempatkan">Belum Ditempatkan</option>
                 </select>
               </div>
 
@@ -2974,7 +3334,7 @@ export const MasterDataManagement: React.FC = () => {
       {quickHalaqohStudent && (
         <div className="fixed inset-0 z-50 overflow-y-auto bg-black/60 backdrop-blur-xs flex items-center justify-center p-4">
           <div className="bg-white rounded-3xl max-w-md w-full shadow-2xl border border-slate-200 overflow-hidden animate-in zoom-in-95 duration-150">
-            <div className="p-4 bg-gradient-to-r from-emerald-800 to-teal-800 text-white flex items-center justify-between">
+            <div className="p-4 bg-gradient-to-r from-emerald-600 to-teal-600 text-white flex items-center justify-between">
               <div className="flex items-center gap-2">
                 <BookOpen className="w-5 h-5 text-amber-300" />
                 <h3 className="font-bold text-sm">Pindahkan Kelompok Halaqoh</h3>
@@ -2999,7 +3359,7 @@ export const MasterDataManagement: React.FC = () => {
                 <div>
                   <h4 className="font-extrabold text-slate-900">{quickHalaqohStudent.name}</h4>
                   <p className="text-[11px] text-slate-600">
-                    Kelas: <strong>{quickHalaqohStudent.className}</strong> • NISN: {quickHalaqohStudent.nisn}
+                    Kelas: <strong>{quickHalaqohStudent.className}</strong> • Nomor Induk: {quickHalaqohStudent.nisn}
                   </p>
                   <p className="text-[11px] text-emerald-800 font-bold mt-0.5">
                     Halaqoh Saat Ini: {quickHalaqohStudent.halaqohGroup}
@@ -3058,7 +3418,28 @@ export const MasterDataManagement: React.FC = () => {
                 </div>
               </div>
 
-              <div className="pt-3 border-t border-slate-100 flex justify-end">
+              <div className="pt-3 border-t border-slate-100 flex items-center justify-between gap-2">
+                {quickHalaqohStudent.halaqohGroup !== 'Belum Ditempatkan' ? (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      updateStudentHalaqoh(quickHalaqohStudent.id, 'Belum Ditempatkan');
+                      addNotification({
+                        title: 'Penempatan Halaqoh Dikosongkan',
+                        message: `Ananda ${quickHalaqohStudent.name} dikeluarkan dari kelompok sebelumnya (status: Belum Ditempatkan).`,
+                        type: 'info',
+                        forRole: 'all',
+                        linkTab: 'master-data'
+                      });
+                      setQuickHalaqohStudent(null);
+                    }}
+                    className="px-3.5 py-2 bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 font-bold rounded-xl text-xs cursor-pointer"
+                  >
+                    Keluarkan dari Kelompok
+                  </button>
+                ) : (
+                  <span />
+                )}
                 <button
                   type="button"
                   onClick={() => setQuickHalaqohStudent(null)}
@@ -3076,7 +3457,7 @@ export const MasterDataManagement: React.FC = () => {
       {isHalaqohModalOpen && (
         <div className="fixed inset-0 z-50 overflow-y-auto bg-black/60 backdrop-blur-xs flex items-center justify-center p-4">
           <div className="bg-white rounded-3xl max-w-lg w-full shadow-2xl border border-slate-200 overflow-hidden animate-in zoom-in-95 duration-150">
-            <div className="p-4 bg-gradient-to-r from-emerald-800 to-teal-800 text-white flex items-center justify-between">
+            <div className="p-4 bg-gradient-to-r from-emerald-600 to-teal-600 text-white flex items-center justify-between">
               <div className="flex items-center gap-2">
                 <BookOpen className="w-5 h-5 text-amber-300" />
                 <h3 className="font-bold text-sm">
@@ -3146,29 +3527,62 @@ export const MasterDataManagement: React.FC = () => {
                 </div>
               </div>
 
-              <div className="grid grid-cols-2 gap-3">
-                <div>
-                  <label className="block font-bold text-slate-700 mb-1">
-                    Nama Pembimbing / Musyrif
-                  </label>
-                  <input
-                    type="text"
-                    required
-                    value={halaqohForm.mentorName}
-                    onChange={(e) => setHalaqohForm({ ...halaqohForm, mentorName: e.target.value })}
-                    placeholder="Ustadzah Fatimah Azzahra, S.Pd.I"
-                    className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl focus:outline-emerald-600 focus:bg-white"
-                  />
-                </div>
-                <div>
-                  <label className="block font-bold text-slate-700 mb-1">No. Kontak / WA</label>
-                  <input
-                    type="text"
-                    value={halaqohForm.mentorPhone}
-                    onChange={(e) => setHalaqohForm({ ...halaqohForm, mentorPhone: e.target.value })}
-                    placeholder="0812-3456-7890"
-                    className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl focus:outline-emerald-600 focus:bg-white"
-                  />
+              <div className="p-3 rounded-2xl bg-emerald-50/80 border border-emerald-200 space-y-2.5">
+                <label className="block font-bold text-emerald-950">
+                  Pilih Guru Pengampu Halaqoh (Terkoneksi Otomatis ke Data Guru)
+                </label>
+                <select
+                  value={halaqohForm.mentorTeacherId || ''}
+                  onChange={(e) => {
+                    const selectedTeacherId = e.target.value;
+                    const tch = teachers.find((t) => t.id === selectedTeacherId);
+                    if (tch) {
+                      setHalaqohForm({
+                        ...halaqohForm,
+                        mentorTeacherId: tch.id,
+                        mentorName: tch.name,
+                        mentorPhone: tch.phone || halaqohForm.mentorPhone
+                      });
+                    } else {
+                      setHalaqohForm({
+                        ...halaqohForm,
+                        mentorTeacherId: ''
+                      });
+                    }
+                  }}
+                  className="w-full px-3 py-2 bg-white border border-emerald-300 rounded-xl font-bold text-emerald-950 focus:outline-emerald-600"
+                >
+                  <option value="">-- Pilih Guru dari Data Pendidik --</option>
+                  {teachers.map((t) => (
+                    <option key={t.id} value={t.id}>
+                      {t.name} ({t.assignedDuty || t.position})
+                    </option>
+                  ))}
+                </select>
+                <div className="grid grid-cols-2 gap-3">
+                  <div>
+                    <label className="block font-bold text-slate-700 mb-1">
+                      Nama Guru Pengampu / Musyrif
+                    </label>
+                    <input
+                      type="text"
+                      required
+                      value={halaqohForm.mentorName}
+                      onChange={(e) => setHalaqohForm({ ...halaqohForm, mentorName: e.target.value })}
+                      placeholder="Ustadzah Fatimah Azzahra, S.Pd.I"
+                      className="w-full px-3 py-2 bg-white border border-slate-200 rounded-xl focus:outline-emerald-600"
+                    />
+                  </div>
+                  <div>
+                    <label className="block font-bold text-slate-700 mb-1">No. Kontak / WA</label>
+                    <input
+                      type="text"
+                      value={halaqohForm.mentorPhone}
+                      onChange={(e) => setHalaqohForm({ ...halaqohForm, mentorPhone: e.target.value })}
+                      placeholder="0812-3456-7890"
+                      className="w-full px-3 py-2 bg-white border border-slate-200 rounded-xl focus:outline-emerald-600"
+                    />
+                  </div>
                 </div>
               </div>
 
@@ -3223,6 +3637,100 @@ export const MasterDataManagement: React.FC = () => {
                 >
                   <Check className="w-4 h-4" />
                   <span>{editingHalaqoh ? 'Simpan Perubahan' : 'Buat Kelompok'}</span>
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* EDIT USER NAME & ACCOUNT MODAL */}
+      {editingUserAccount && (
+        <div className="fixed inset-0 z-50 overflow-y-auto bg-black/60 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="bg-white rounded-3xl max-w-md w-full shadow-2xl border border-slate-200 overflow-hidden animate-in zoom-in-95 duration-150">
+            <div className="p-4 bg-gradient-to-r from-emerald-600 to-teal-600 text-white flex items-center justify-between">
+              <div className="flex items-center gap-2">
+                <KeyRound className="w-5 h-5 text-amber-300" />
+                <h3 className="font-bold text-sm">Edit Nama &amp; User Name</h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => setEditingUserAccount(null)}
+                className="p-1 text-emerald-200 hover:text-white rounded-lg cursor-pointer"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                setUserFormError(null);
+                const res = updateUserCredentials(
+                  editingUserAccount.id,
+                  userEditForm.username,
+                  userEditForm.password || undefined,
+                  userEditForm.name
+                );
+                if (!res.success) {
+                  setUserFormError(res.message);
+                  return;
+                }
+                setActionFeedback({ type: 'success', text: res.message });
+                setEditingUserAccount(null);
+              }}
+              className="p-5 space-y-3.5 text-xs"
+            >
+              {userFormError && (
+                <div className="p-2.5 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 font-bold">
+                  {userFormError}
+                </div>
+              )}
+              <div>
+                <label className="block font-bold text-slate-700 mb-1">Nama Pengguna</label>
+                <input
+                  type="text"
+                  required
+                  value={userEditForm.name}
+                  onChange={(e) => setUserEditForm({ ...userEditForm, name: e.target.value })}
+                  className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl focus:outline-emerald-600"
+                />
+              </div>
+              <div>
+                <label className="block font-bold text-slate-700 mb-1">User Name (Login)</label>
+                <input
+                  type="text"
+                  required
+                  value={userEditForm.username}
+                  onChange={(e) => setUserEditForm({ ...userEditForm, username: e.target.value })}
+                  className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl font-mono focus:outline-emerald-600"
+                />
+              </div>
+              <div>
+                <label className="block font-bold text-slate-700 mb-1">
+                  Kata Sandi Baru (Opsional)
+                </label>
+                <input
+                  type="text"
+                  value={userEditForm.password}
+                  onChange={(e) => setUserEditForm({ ...userEditForm, password: e.target.value })}
+                  placeholder="Kosongkan jika tetap menggunakan sandi lama"
+                  className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl font-mono focus:outline-emerald-600"
+                />
+              </div>
+              <div className="pt-2 border-t border-slate-100 flex justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={() => setEditingUserAccount(null)}
+                  className="px-4 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold rounded-xl cursor-pointer"
+                >
+                  Batal
+                </button>
+                <button
+                  type="submit"
+                  className="px-4 py-2 bg-emerald-700 hover:bg-emerald-800 text-white font-bold rounded-xl flex items-center gap-1.5 cursor-pointer"
+                >
+                  <Check className="w-4 h-4" />
+                  <span>Simpan Perubahan</span>
                 </button>
               </div>
             </form>

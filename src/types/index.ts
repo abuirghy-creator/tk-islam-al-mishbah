@@ -15,6 +15,27 @@ export interface WorkScheduleConfig {
   karyawan: WeeklyWorkSchedule;
 }
 
+export interface ShareSettingsConfig {
+  enabled: boolean;
+  countryCode: string;
+  includePortalLink: boolean;
+  includeSchoolHeader: boolean;
+  includeSignaturesInMessage: boolean;
+  autoDownloadPdfOnShare: boolean;
+  announcementHeaderTemplate: string;
+  mutabaahHeaderTemplate: string;
+  closingMessageTemplate: string;
+}
+
+export interface ConnectedDomainItem {
+  id: string;
+  label: string;
+  domain: string;
+  purpose: string;
+  enabled: boolean;
+  addedAt: string;
+}
+
 export interface SchoolProfile {
   name: string;
   motto: string;
@@ -26,6 +47,8 @@ export interface SchoolProfile {
   principalName: string;
   foundationName?: string;
   workSchedule?: WorkScheduleConfig;
+  shareSettings?: ShareSettingsConfig;
+  customDomains?: ConnectedDomainItem[];
   schoolCoordinates: {
     lat: number;
     lng: number;
@@ -72,6 +95,7 @@ export interface HalaqohGroupInfo {
   id: string;
   name: string; // e.g. 'Halaqoh 1 - Bintang (Juz Amma Awal)'
   shortName: string; // e.g. 'Halaqoh 1 - Bintang'
+  mentorTeacherId?: string; // Links directly to Teacher.id for auto-synced name & signatures
   mentorName: string; // e.g. 'Ustadzah Fatimah Azzahra, S.Pd.I'
   mentorPhone?: string;
   focus: string; // e.g. 'Surah An-Nas s/d Al-Fil & Karakter Qurani'
@@ -218,18 +242,29 @@ export interface HalaqohAssessment {
 }
 
 export interface SppInvoice {
-  id: string; // e.g. "INV-2024-10-01"
+  id: string; // e.g. "INV-2024-10-01" or "KWT-2026-10-01"
   studentId: string;
   studentName: string;
   className: string;
   monthYear: string; // e.g. "Oktober 2026"
   amount: number;
-  category: 'SPP Bulanan' | 'Uang Kegiatan & Outing' | 'Catering & Snack Sehat' | 'Uang Pangkal/Gedung';
+  category: string;
+  paymentGroup?: 'spp' | 'kegiatan';
+  description?: string;
   status: 'LUNAS' | 'MENUNGGU VERIFIKASI' | 'BELUM DIBAYAR';
   dueDate: string;
   paidDate?: string;
-  paymentMethod?: 'QRIS' | 'Transfer BSI' | 'Transfer BCA' | 'Transfer Mandiri' | 'GoPay / e-Wallet';
+  paymentMethod?:
+    | 'QRIS'
+    | 'Transfer BSI'
+    | 'Transfer BCA'
+    | 'Transfer Mandiri'
+    | 'GoPay / e-Wallet'
+    | 'Tunai / Kas Sekolah';
   paymentProofUrl?: string;
+  paymentProofName?: string;
+  paymentProofType?: string;
+  paymentProofUploadedAt?: string;
   transactionRef?: string;
 }
 
@@ -273,7 +308,7 @@ export interface GalleryItem {
   type: 'photo' | 'video';
   mediaUrl: string;
   videoDuration?: string;
-  category: 'Tahfidz' | 'Manasik Haji' | 'Kreativitas & Seni' | 'Outing Class' | 'Pentas Siswa';
+  category: 'Kegiatan' | 'Tahfidz' | 'Kreativitas & Seni' | 'Outing Class';
 }
 
 export interface AppNotification {
@@ -315,11 +350,14 @@ export type SupabaseConnectionState =
 export interface DatabaseSyncInfo {
   supabaseStatus: SupabaseConnectionState;
   accountsTableStatus: SupabaseConnectionState;
+  supabaseRealtimeReady?: boolean;
   storage: 'supabase+local-cache' | 'local-cache';
   supabaseProjectUrl: string | null;
   supabaseHint?: string | null;
   lastCloudSyncAt?: string | null;
 }
+
+export type RealtimeTransportMode = 'websocket' | 'sse' | 'http-live' | 'offline';
 
 export interface RealtimeSyncEvent {
   version: number;

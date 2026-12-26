@@ -15,8 +15,10 @@ import {
   GraduationCap,
   Briefcase,
   Users,
-  Wifi
+  Wifi,
+  RefreshCw
 } from 'lucide-react';
+import { PWAInstallSection } from '../common/PWAInstallSection';
 
 interface LoginModalProps {
   isOpen: boolean;
@@ -80,7 +82,14 @@ const LoginFormCard: React.FC<LoginFormCardProps> = ({
   showCloseButton = false,
   initialPortal = 'all'
 }) => {
-  const { loginWithSync, schoolProfile, realtimeConnected, publishMeta } = useApp();
+  const {
+    loginWithSync,
+    schoolProfile,
+    realtimeConnected,
+    isActivatingRealtime,
+    activateRealtimePortal,
+    publishMeta
+  } = useApp();
   const [selectedPortal, setSelectedPortal] = useState<PortalAudience>(initialPortal);
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
@@ -88,6 +97,7 @@ const LoginFormCard: React.FC<LoginFormCardProps> = ({
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [error, setError] = useState('');
   const [success, setSuccess] = useState(false);
+  const [realtimeMsg, setRealtimeMsg] = useState<string | null>(null);
 
   const portalInfo = PORTAL_META[selectedPortal];
 
@@ -119,12 +129,12 @@ const LoginFormCard: React.FC<LoginFormCardProps> = ({
   return (
     <div className="bg-white rounded-3xl max-w-md w-full shadow-2xl border border-slate-100 overflow-hidden animate-in zoom-in-95 duration-150">
       {/* Top school header */}
-      <div className="bg-gradient-to-br from-emerald-800 to-teal-900 p-6 text-white text-center relative">
+      <div className="bg-gradient-to-br from-emerald-600 via-emerald-600 to-teal-600 p-6 text-white text-center relative">
         {showCloseButton && onClose && (
           <button
             type="button"
             onClick={onClose}
-            className="absolute top-4 right-4 p-1 rounded-full text-emerald-200 hover:text-white hover:bg-emerald-700/50 transition-colors cursor-pointer"
+            className="absolute top-4 right-4 p-1 rounded-full text-emerald-100 hover:text-white hover:bg-white/15 transition-colors cursor-pointer"
           >
             <X className="w-5 h-5" />
           </button>
@@ -132,20 +142,47 @@ const LoginFormCard: React.FC<LoginFormCardProps> = ({
         <img
           src={schoolProfile?.logoUrl || SCHOOL_ASSETS.logo}
           alt="Logo"
-          className="w-16 h-16 mx-auto rounded-full border-2 border-white/60 shadow-md mb-2 object-cover bg-white"
+          className="w-16 h-16 mx-auto rounded-full border-2 border-white/80 shadow-md mb-2 object-cover bg-white"
         />
-        <div className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-emerald-950/50 border border-emerald-400/30 text-[10px] font-bold uppercase tracking-wider text-amber-300 mb-1.5">
+        <div className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-white/15 border border-white/30 text-[10px] font-bold uppercase tracking-wider text-amber-200 mb-1.5">
           <ShieldCheck className="w-3.5 h-3.5" />
           {portalInfo.badge}
         </div>
         <h3 className="text-lg font-bold">{schoolProfile?.name || 'TK Islam Al Mishbah'}</h3>
-        <p className="text-xs text-emerald-100 mt-1 leading-relaxed">{portalInfo.description}</p>
-        <div className="mt-2.5 inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-emerald-950/45 border border-emerald-400/25 text-[10px] font-semibold text-emerald-100">
-          <Wifi className={`w-3 h-3 ${realtimeConnected ? 'text-emerald-300' : 'text-amber-300'}`} />
-          <span>
-            {realtimeConnected ? 'Sinkronisasi Portal Real-Time Aktif' : 'Sinkronisasi Portal Siap'}
-            {publishMeta.publishedVersion > 0 ? ` • v${publishMeta.publishedVersion}` : ''}
-          </span>
+        <p className="text-xs text-emerald-50 mt-1 leading-relaxed">{portalInfo.description}</p>
+        <div className="mt-3 flex flex-col items-center gap-1.5">
+          <button
+            type="button"
+            onClick={async () => {
+              const res = await activateRealtimePortal();
+              setRealtimeMsg(res.message);
+            }}
+            disabled={isActivatingRealtime}
+            className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-[11px] font-extrabold transition-all cursor-pointer border ${
+              realtimeConnected
+                ? 'bg-white/15 hover:bg-white/25 border-white/30 text-white'
+                : 'bg-amber-400 hover:bg-amber-300 border-amber-300 text-emerald-950 shadow-sm'
+            }`}
+            title="Klik untuk mengaktifkan / memastikan Koneksi Real-Time Portal online"
+          >
+            {isActivatingRealtime ? (
+              <RefreshCw className="w-3.5 h-3.5 animate-spin" />
+            ) : (
+              <Wifi className={`w-3.5 h-3.5 ${realtimeConnected ? 'text-emerald-200' : 'text-emerald-950'}`} />
+            )}
+            <span>
+              {isActivatingRealtime
+                ? 'Mengonlinekan Real-Time Portal...'
+                : realtimeConnected
+                ? `Real-Time Portal ONLINE${publishMeta.publishedVersion > 0 ? ` • v${publishMeta.publishedVersion}` : ''}`
+                : 'Aktifkan / Onlinekan Real-Time Portal'}
+            </span>
+          </button>
+          {realtimeMsg && (
+            <span className="text-[10px] text-emerald-100 bg-black/15 px-2.5 py-0.5 rounded-lg">
+              {realtimeMsg}
+            </span>
+          )}
         </div>
       </div>
 
@@ -268,7 +305,7 @@ const LoginFormCard: React.FC<LoginFormCardProps> = ({
           <button
             type="submit"
             disabled={isSubmitting}
-            className="w-full py-3 bg-emerald-700 hover:bg-emerald-800 disabled:opacity-65 text-white font-bold text-sm rounded-xl shadow-md shadow-emerald-700/20 transition-all flex items-center justify-center gap-2 cursor-pointer"
+            className="w-full py-3 bg-emerald-600 hover:bg-emerald-700 disabled:opacity-65 text-white font-bold text-sm rounded-xl shadow-md shadow-emerald-600/20 transition-all flex items-center justify-center gap-2 cursor-pointer"
           >
             <KeyRound className="w-4 h-4" />
             <span>{isSubmitting ? 'Memverifikasi & Menyinkronkan...' : 'Masuk ke Aplikasi'}</span>
@@ -278,6 +315,9 @@ const LoginFormCard: React.FC<LoginFormCardProps> = ({
             {portalInfo.hint}
           </p>
         </form>
+
+        {/* Perintah Instal Aplikasi Android di bagian bawah tampilan awal login */}
+        <PWAInstallSection />
       </div>
     </div>
   );
@@ -296,7 +336,7 @@ export const LoginModal: React.FC<LoginModalProps> = ({ isOpen, onClose }) => {
 export const LoginScreen: React.FC = () => {
   const initialPortal = getPortalAudienceFromUrl();
   return (
-    <div className="min-h-screen bg-gradient-to-br from-emerald-950 via-emerald-900 to-teal-950 flex flex-col items-center justify-center p-4">
+    <div className="min-h-screen bg-gradient-to-br from-emerald-50 via-[#f4fbf7] to-teal-50 flex flex-col items-center justify-center p-4">
       <LoginFormCard showCloseButton={false} initialPortal={initialPortal} />
     </div>
   );

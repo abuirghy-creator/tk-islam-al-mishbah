@@ -389,19 +389,13 @@ export const WorkScheduleSettingsPanel: React.FC<WorkScheduleSettingsPanelProps>
   return (
     <div className="space-y-6">
       {showBannerHeader && (
-        <div
-          className={`rounded-3xl p-6 text-white shadow-lg flex flex-col md:flex-row justify-between items-start md:items-center gap-4 ${
-            isKaryawanOnly
-              ? 'bg-gradient-to-r from-sky-800 via-cyan-800 to-slate-900'
-              : 'bg-gradient-to-r from-emerald-800 via-teal-800 to-slate-900'
-          }`}
-        >
+        <div className="rounded-3xl p-6 text-white shadow-lg border border-emerald-400/40 flex flex-col md:flex-row justify-between items-start md:items-center gap-4 bg-gradient-to-r from-emerald-600 via-emerald-600 to-teal-600">
           <div>
             <div className="flex items-center gap-2 mb-1">
-              <span className="p-1.5 bg-amber-400/20 rounded-lg text-amber-300">
+              <span className="p-1.5 bg-white/15 rounded-lg text-amber-200">
                 <Clock className="w-5 h-5" />
               </span>
-              <span className="text-xs uppercase font-bold tracking-wider text-emerald-100">
+              <span className="text-xs uppercase font-bold tracking-wider text-emerald-50">
                 {isGuruOnly
                   ? 'Menu Khusus Jadwal Pendidik'
                   : isKaryawanOnly

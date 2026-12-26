@@ -1,5 +1,18 @@
 @import "tailwindcss";
 
+:root,
+html,
+body {
+  color-scheme: only light;
+  background-color: #f4fbf7;
+  color: #1e293b;
+}
+
+#root {
+  min-height: 100vh;
+  background-color: #f4fbf7;
+}
+
 @layer utilities {
   @media print {
     body {

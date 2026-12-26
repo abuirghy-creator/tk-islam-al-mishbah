@@ -1,5 +1,5 @@
 import * as XLSX from 'xlsx';
-import { Student, Teacher } from '../types';
+import { Student, Teacher, Staff, SppInvoice } from '../types';
 
 export interface ParsedStudentRow {
   name: string;
@@ -274,7 +274,7 @@ export function downloadStudentExcelTemplate(): void {
     {
       'Nama Santri': 'Muhammad Rayhan Pratama',
       'Nama Panggilan': 'Rayhan',
-      'NISN': '0189234561',
+      'Nomor Induk': '0189234561',
       'Jenis Kelamin (L/P)': 'L',
       'Kelas': 'TK A-1',
       'Kelompok Halaqoh': 'Halaqoh 1 - Bintang (Juz Amma Awal)',
@@ -286,7 +286,7 @@ export function downloadStudentExcelTemplate(): void {
     {
       'Nama Santri': 'Aisyah Humaira Az-Zahra',
       'Nama Panggilan': 'Aisyah',
-      'NISN': '0189234562',
+      'Nomor Induk': '0189234562',
       'Jenis Kelamin (L/P)': 'P',
       'Kelas': 'TK A-2',
       'Kelompok Halaqoh': 'Halaqoh 1 - Bintang (Juz Amma Awal)',
@@ -298,7 +298,7 @@ export function downloadStudentExcelTemplate(): void {
     {
       'Nama Santri': 'Fatih Al-Ghifari',
       'Nama Panggilan': 'Fatih',
-      'NISN': '0189234563',
+      'Nomor Induk': '0189234563',
       'Jenis Kelamin (L/P)': 'L',
       'Kelas': 'TK B-1',
       'Kelompok Halaqoh': 'Halaqoh 2 - Cahaya (Tahfidz Juz 30)',
@@ -310,7 +310,7 @@ export function downloadStudentExcelTemplate(): void {
     {
       'Nama Santri': 'Zahra Syabila Putri',
       'Nama Panggilan': 'Zahra',
-      'NISN': '0189234564',
+      'Nomor Induk': '0189234564',
       'Jenis Kelamin (L/P)': 'P',
       'Kelas': 'TK B-2',
       'Kelompok Halaqoh': 'Halaqoh 3 - Pelangi (Tilawati & Makhraj)',
@@ -322,7 +322,7 @@ export function downloadStudentExcelTemplate(): void {
     {
       'Nama Santri': 'Kenzi Al-Bukhari',
       'Nama Panggilan': 'Kenzi',
-      'NISN': '0189234565',
+      'Nomor Induk': '0189234565',
       'Jenis Kelamin (L/P)': 'L',
       'Kelas': 'Playgroup',
       'Kelompok Halaqoh': 'Halaqoh 4 - Mentari (Doa & Hadits Cilik)',
@@ -339,7 +339,7 @@ export function downloadStudentExcelTemplate(): void {
   worksheet['!cols'] = [
     { wch: 30 }, // Nama Santri
     { wch: 15 }, // Panggilan
-    { wch: 15 }, // NISN
+    { wch: 15 }, // Nomor Induk
     { wch: 18 }, // JK
     { wch: 14 }, // Kelas
     { wch: 36 }, // Kelompok Halaqoh
@@ -410,40 +410,56 @@ export function downloadTeacherExcelTemplate(): void {
 }
 
 /**
- * Export current students list to Excel
+ * Export current students list to Excel (.xlsx)
  */
 export function exportStudentsToExcel(students: Student[], schoolName: string = 'TK Islam Al Mishbah'): void {
+  const headers = [
+    'No',
+    'ID Santri',
+    'Nomor Induk',
+    'Nama Lengkap',
+    'Nama Panggilan',
+    'Jenis Kelamin',
+    'Kelas / Rombel',
+    'Kelompok Halaqoh',
+    'Nama Orang Tua / Wali',
+    'No. HP Wali Murid',
+    'Email Wali',
+    'Tanggal Lahir',
+    'Alamat Lengkap'
+  ];
+
   const exportData = students.map((s, idx) => ({
     'No': idx + 1,
     'ID Santri': s.id,
-    'NISN': s.nisn,
+    'Nomor Induk': s.nisn,
     'Nama Lengkap': s.name,
     'Nama Panggilan': s.nickName,
     'Jenis Kelamin': s.gender === 'L' ? 'Laki-laki (L)' : 'Perempuan (P)',
     'Kelas / Rombel': s.className,
+    'Kelompok Halaqoh': s.halaqohGroup,
     'Nama Orang Tua / Wali': s.parentName,
     'No. HP Wali Murid': s.parentPhone,
     'Email Wali': s.parentEmail || '-',
-    'Kelompok Halaqoh': s.halaqohGroup,
     'Tanggal Lahir': s.birthDate,
     'Alamat Lengkap': s.address
   }));
 
-  const worksheet = XLSX.utils.json_to_sheet(exportData);
+  const worksheet = XLSX.utils.json_to_sheet(exportData, { header: headers });
   worksheet['!cols'] = [
     { wch: 5 },
     { wch: 15 },
-    { wch: 15 },
-    { wch: 26 },
-    { wch: 15 },
     { wch: 16 },
-    { wch: 14 },
+    { wch: 28 },
+    { wch: 16 },
+    { wch: 16 },
+    { wch: 15 },
+    { wch: 32 },
     { wch: 24 },
     { wch: 18 },
     { wch: 24 },
-    { wch: 30 },
     { wch: 15 },
-    { wch: 35 }
+    { wch: 36 }
   ];
 
   const workbook = XLSX.utils.book_new();
@@ -453,15 +469,30 @@ export function exportStudentsToExcel(students: Student[], schoolName: string = 
 }
 
 /**
- * Export current teachers list to Excel
+ * Export current teachers list to Excel (.xlsx)
  */
 export function exportTeachersToExcel(teachers: Teacher[], schoolName: string = 'TK Islam Al Mishbah'): void {
+  const headers = [
+    'No',
+    'ID Guru',
+    'NUPTK / NIP',
+    'Nama Lengkap',
+    'Jenis Kelamin',
+    'Kategori Tugas',
+    'Jabatan / Tugas',
+    'No. Handphone / WA',
+    'Email Resmi',
+    'Mata Pelajaran Pengampu',
+    'Status Keaktifan'
+  ];
+
   const exportData = teachers.map((t, idx) => ({
     'No': idx + 1,
     'ID Guru': t.id,
     'NUPTK / NIP': t.nuptk,
     'Nama Lengkap': t.name,
     'Jenis Kelamin': t.gender === 'L' ? 'Laki-laki (L)' : 'Perempuan (P)',
+    'Kategori Tugas': t.assignedDuty || 'Guru',
     'Jabatan / Tugas': t.position,
     'No. Handphone / WA': t.phone,
     'Email Resmi': t.email,
@@ -469,18 +500,19 @@ export function exportTeachersToExcel(teachers: Teacher[], schoolName: string = 
     'Status Keaktifan': t.status
   }));
 
-  const worksheet = XLSX.utils.json_to_sheet(exportData);
+  const worksheet = XLSX.utils.json_to_sheet(exportData, { header: headers });
   worksheet['!cols'] = [
     { wch: 5 },
     { wch: 15 },
     { wch: 20 },
     { wch: 30 },
     { wch: 16 },
+    { wch: 20 },
     { wch: 35 },
     { wch: 20 },
     { wch: 28 },
     { wch: 45 },
-    { wch: 14 }
+    { wch: 15 }
   ];
 
   const workbook = XLSX.utils.book_new();
@@ -488,3 +520,242 @@ export function exportTeachersToExcel(teachers: Teacher[], schoolName: string = 
   const dateStr = new Date().toISOString().split('T')[0];
   XLSX.writeFile(workbook, `Data_Guru_${schoolName.replace(/[^a-zA-Z0-9]/g, '_')}_${dateStr}.xlsx`);
 }
+
+/**
+ * Export current staff (karyawan/pegawai) list to Excel (.xlsx)
+ */
+export function exportStaffToExcel(staffList: Staff[], schoolName: string = 'TK Islam Al Mishbah'): void {
+  const headers = [
+    'No',
+    'ID Karyawan',
+    'NIP',
+    'Nama Lengkap',
+    'Kategori Tugas',
+    'Jabatan',
+    'Divisi / Bagian',
+    'No. Handphone / WA',
+    'Status Keaktifan'
+  ];
+
+  const exportData = staffList.map((st, idx) => ({
+    'No': idx + 1,
+    'ID Karyawan': st.id,
+    'NIP': st.nip,
+    'Nama Lengkap': st.name,
+    'Kategori Tugas':
+      st.assignedDuty ||
+      (st.department.includes('Keuangan') || st.department.includes('Keamanan')
+        ? 'Karyawan'
+        : 'Staff'),
+    'Jabatan': st.position || st.department,
+    'Divisi / Bagian': st.department,
+    'No. Handphone / WA': st.phone,
+    'Status Keaktifan': st.status
+  }));
+
+  const worksheet = XLSX.utils.json_to_sheet(exportData, { header: headers });
+  worksheet['!cols'] = [
+    { wch: 5 },
+    { wch: 15 },
+    { wch: 18 },
+    { wch: 30 },
+    { wch: 18 },
+    { wch: 28 },
+    { wch: 28 },
+    { wch: 20 },
+    { wch: 16 }
+  ];
+
+  const workbook = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(workbook, worksheet, 'Data_Karyawan');
+  const dateStr = new Date().toISOString().split('T')[0];
+  XLSX.writeFile(workbook, `Data_Karyawan_${schoolName.replace(/[^a-zA-Z0-9]/g, '_')}_${dateStr}.xlsx`);
+}
+
+/**
+ * Export SPP Bulanan & Pembayaran Kegiatan invoices to real Excel (.xlsx) workbook
+ */
+export function exportSppInvoicesToExcel(params: {
+  invoices: SppInvoice[];
+  students: Student[];
+  schoolName?: string;
+  filterLabel?: string;
+}): void {
+  const {
+    invoices,
+    students,
+    schoolName = 'TK Islam Al Mishbah',
+    filterLabel = 'Semua Data'
+  } = params;
+
+  const studentById = new Map(students.map((s) => [s.id, s]));
+  const printedAt = new Date().toLocaleString('id-ID');
+
+  const isSpp = (inv: SppInvoice) =>
+    inv.paymentGroup === 'spp' ||
+    (!inv.paymentGroup && inv.category.toLowerCase().includes('spp'));
+
+  const headers = [
+    'No',
+    'No. Tagihan / Kuitansi',
+    'Jenis Pembayaran',
+    'Kategori / Nama Kegiatan',
+    'Periode / Waktu',
+    'Nomor Induk',
+    'Nama Santri',
+    'Kelas',
+    'Nominal (Rp)',
+    'Status Pembayaran',
+    'Jatuh Tempo',
+    'Tanggal Bayar',
+    'Metode Pembayaran',
+    'No. Referensi',
+    'Bukti Pembayaran',
+    'Keterangan'
+  ];
+
+  const rows = invoices.map((inv, idx) => {
+    const student = studentById.get(inv.studentId);
+    return [
+      idx + 1,
+      inv.id,
+      isSpp(inv) ? 'SPP Bulanan' : 'Kegiatan Lainnya',
+      inv.category,
+      inv.monthYear,
+      student?.nisn || inv.studentId,
+      inv.studentName,
+      inv.className,
+      inv.amount,
+      inv.status,
+      inv.dueDate || '-',
+      inv.paidDate || '-',
+      inv.paymentMethod || '-',
+      inv.transactionRef || '-',
+      inv.paymentProofUrl ? inv.paymentProofName || 'Terlampir' : '-',
+      inv.description || '-'
+    ];
+  });
+
+  const totalLunas = invoices
+    .filter((i) => i.status === 'LUNAS')
+    .reduce((sum, i) => sum + i.amount, 0);
+  const totalPending = invoices
+    .filter((i) => i.status !== 'LUNAS')
+    .reduce((sum, i) => sum + i.amount, 0);
+  const grandTotal = invoices.reduce((sum, i) => sum + i.amount, 0);
+
+  const sheet1Data: (string | number)[][] = [
+    [`LAPORAN KEUANGAN SPP & PEMBAYARAN KEGIATAN - ${schoolName.toUpperCase()}`],
+    [`Filter: ${filterLabel} | Total Transaksi: ${invoices.length} | Dicetak: ${printedAt}`],
+    [],
+    headers,
+    ...rows,
+    [],
+    ['', '', '', '', '', '', '', 'TOTAL LUNAS (Rp)', totalLunas],
+    ['', '', '', '', '', '', '', 'TOTAL BELUM BAYAR / MENUNGGU (Rp)', totalPending],
+    ['', '', '', '', '', '', '', 'GRAND TOTAL KESELURUHAN (Rp)', grandTotal]
+  ];
+
+  const wsMain = XLSX.utils.aoa_to_sheet(sheet1Data);
+  wsMain['!cols'] = [
+    { wch: 5 },
+    { wch: 20 },
+    { wch: 18 },
+    { wch: 28 },
+    { wch: 18 },
+    { wch: 16 },
+    { wch: 26 },
+    { wch: 12 },
+    { wch: 16 },
+    { wch: 20 },
+    { wch: 14 },
+    { wch: 22 },
+    { wch: 20 },
+    { wch: 18 },
+    { wch: 24 },
+    { wch: 32 }
+  ];
+
+  // Sheet 2: Ringkasan per Santri
+  const summaryMap = new Map<
+    string,
+    {
+      nisn: string;
+      name: string;
+      className: string;
+      count: number;
+      lunas: number;
+      belumBayar: number;
+    }
+  >();
+
+  invoices.forEach((inv) => {
+    const student = studentById.get(inv.studentId);
+    const key = `${inv.studentId}::${inv.studentName}`;
+    const existing = summaryMap.get(key) || {
+      nisn: student?.nisn || inv.studentId,
+      name: inv.studentName,
+      className: inv.className,
+      count: 0,
+      lunas: 0,
+      belumBayar: 0
+    };
+    existing.count += 1;
+    if (inv.status === 'LUNAS') {
+      existing.lunas += inv.amount;
+    } else {
+      existing.belumBayar += inv.amount;
+    }
+    summaryMap.set(key, existing);
+  });
+
+  const summaryRows = Array.from(summaryMap.values()).map((item, idx) => [
+    idx + 1,
+    item.nisn,
+    item.name,
+    item.className,
+    item.count,
+    item.lunas,
+    item.belumBayar,
+    item.lunas + item.belumBayar
+  ]);
+
+  const sheet2Data: (string | number)[][] = [
+    [`RINGKASAN PEMBAYARAN PER SANTRI - ${schoolName.toUpperCase()}`],
+    [`Filter: ${filterLabel} | Dicetak: ${printedAt}`],
+    [],
+    [
+      'No',
+      'Nomor Induk',
+      'Nama Santri',
+      'Kelas',
+      'Jumlah Transaksi',
+      'Total Lunas (Rp)',
+      'Total Belum Bayar (Rp)',
+      'Total Keseluruhan (Rp)'
+    ],
+    ...summaryRows
+  ];
+
+  const wsSummary = XLSX.utils.aoa_to_sheet(sheet2Data);
+  wsSummary['!cols'] = [
+    { wch: 5 },
+    { wch: 16 },
+    { wch: 26 },
+    { wch: 12 },
+    { wch: 18 },
+    { wch: 18 },
+    { wch: 22 },
+    { wch: 22 }
+  ];
+
+  const workbook = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(workbook, wsMain, 'Laporan_SPP_Keuangan');
+  XLSX.utils.book_append_sheet(workbook, wsSummary, 'Ringkasan_Per_Santri');
+  const dateStr = new Date().toISOString().split('T')[0];
+  XLSX.writeFile(
+    workbook,
+    `Laporan_SPP_${schoolName.replace(/[^a-zA-Z0-9]/g, '_')}_${dateStr}.xlsx`
+  );
+}
+

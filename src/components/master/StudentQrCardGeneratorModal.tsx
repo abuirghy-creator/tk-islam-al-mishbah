@@ -1,6 +1,8 @@
 import React, { useState } from 'react';
 import { Student } from '../../types';
 import { StudentQrCard } from '../cards/StudentQrCard';
+import { useApp } from '../../context/AppContext';
+import { exportStudentIdCardPDF } from '../../services/pdfService';
 import {
   QrCode,
   Printer,
@@ -8,11 +10,9 @@ import {
   CheckSquare,
   Square,
   Filter,
-  Layers,
-  Sparkles,
   Download,
   Info,
-  Check
+  Loader2
 } from 'lucide-react';
 
 interface StudentQrCardGeneratorModalProps {
@@ -26,17 +26,18 @@ export const StudentQrCardGeneratorModal: React.FC<StudentQrCardGeneratorModalPr
   onClose,
   initialSelectedStudentId
 }) => {
+  const { schoolProfile } = useApp();
   const [selectedClass, setSelectedClass] = useState<string>('');
   const [selectedStudentIds, setSelectedStudentIds] = useState<string[]>(() => {
     if (initialSelectedStudentId) {
       return [initialSelectedStudentId];
     }
-    return students.map((s) => s.id); // Default select all
+    return students.map((s) => s.id);
   });
 
   const [orientation, setOrientation] = useState<'portrait' | 'landscape'>('portrait');
   const [displayMode, setDisplayMode] = useState<'qr_and_barcode' | 'qr_only' | 'barcode_only'>('qr_and_barcode');
-  const [viewMode, setViewMode] = useState<'sheet' | 'single'>('sheet');
+  const [isExportingBatch, setIsExportingBatch] = useState(false);
 
   const classList = ['TK A-1', 'TK A-2', 'TK B-1', 'TK B-2', 'Playgroup'];
 
@@ -46,7 +47,6 @@ export const StudentQrCardGeneratorModal: React.FC<StudentQrCardGeneratorModalPr
 
   const selectedStudents = students.filter((s) => selectedStudentIds.includes(s.id));
 
-  // Toggle selection
   const handleToggleStudent = (id: string) => {
     setSelectedStudentIds((prev) =>
       prev.includes(id) ? prev.filter((item) => item !== id) : [...prev, id]
@@ -67,33 +67,52 @@ export const StudentQrCardGeneratorModal: React.FC<StudentQrCardGeneratorModalPr
     window.print();
   };
 
+  const handleDownloadSelectedPDFs = async () => {
+    if (selectedStudents.length === 0) return;
+    setIsExportingBatch(true);
+    try {
+      for (let i = 0; i < selectedStudents.length; i++) {
+        await exportStudentIdCardPDF(selectedStudents[i], {
+          orientation,
+          schoolProfile,
+          displayMode
+        });
+        if (i < selectedStudents.length - 1) {
+          await new Promise((resolve) => window.setTimeout(resolve, 350));
+        }
+      }
+    } finally {
+      setIsExportingBatch(false);
+    }
+  };
+
   return (
     <div className="fixed inset-0 z-50 overflow-y-auto bg-black/70 backdrop-blur-xs flex items-center justify-center p-2 sm:p-4">
-      {/* Container */}
       <div className="bg-white rounded-3xl max-w-5xl w-full shadow-2xl border border-slate-200 overflow-hidden animate-in zoom-in-95 duration-150 flex flex-col max-h-[95vh]">
         {/* Header */}
-        <div className="p-4 sm:p-5 bg-gradient-to-r from-emerald-900 via-emerald-800 to-teal-900 text-white flex items-center justify-between">
+        <div className="p-4 sm:p-5 bg-gradient-to-r from-emerald-600 via-emerald-600 to-teal-600 text-white flex items-center justify-between">
           <div className="flex items-center gap-3">
-            <div className="p-2 bg-amber-400 text-emerald-950 rounded-2xl shadow-sm">
+            <div className="p-2 bg-white/15 text-emerald-100 rounded-2xl shadow-sm">
               <QrCode className="w-5 h-5" />
             </div>
             <div>
               <div className="flex items-center gap-2">
                 <h3 className="font-extrabold text-base sm:text-lg">
-                  Generator & Pencetakan Kartu QR Santri Masal
+                  Generator &amp; Cetak Kartu Siswa (PDF Per Anak)
                 </h3>
                 <span className="text-[10px] font-bold bg-amber-400 text-emerald-950 px-2 py-0.5 rounded-full">
-                  Fitur Guru & TU
+                  Portrait &amp; Landscape
                 </span>
               </div>
               <p className="text-xs text-emerald-100">
-                Buat dan cetak kartu tanda pelajar ber-QR code unik untuk setiap santri agar mudah dipindai saat presensi
+                Desain hijau resmi berlogo Al Mishbah dengan Foto, Nama, Nomor Induk, dan Alamat Siswa
               </p>
             </div>
           </div>
           <button
+            type="button"
             onClick={onClose}
-            className="p-1.5 text-emerald-200 hover:text-white rounded-xl hover:bg-emerald-800/60 transition-colors"
+            className="p-1.5 text-emerald-200 hover:text-white rounded-xl hover:bg-emerald-800/60 transition-colors cursor-pointer"
           >
             <X className="w-5 h-5" />
           </button>
@@ -101,7 +120,6 @@ export const StudentQrCardGeneratorModal: React.FC<StudentQrCardGeneratorModalPr
 
         {/* Control Toolbar */}
         <div className="p-4 bg-slate-50 border-b border-slate-200 flex flex-wrap items-center justify-between gap-3 text-xs">
-          {/* Class Filter & Selection Stats */}
           <div className="flex flex-wrap items-center gap-2">
             <div className="flex items-center gap-1.5 bg-white border border-slate-200 rounded-xl px-2.5 py-1.5 shadow-2xs">
               <Filter className="w-3.5 h-3.5 text-slate-400" />
@@ -120,8 +138,9 @@ export const StudentQrCardGeneratorModal: React.FC<StudentQrCardGeneratorModalPr
             </div>
 
             <button
+              type="button"
               onClick={handleSelectAll}
-              className="px-3 py-1.5 bg-white hover:bg-slate-100 border border-slate-200 rounded-xl font-bold text-slate-700 transition-all flex items-center gap-1.5 shadow-2xs"
+              className="px-3 py-1.5 bg-white hover:bg-slate-100 border border-slate-200 rounded-xl font-bold text-slate-700 transition-all flex items-center gap-1.5 shadow-2xs cursor-pointer"
             >
               <CheckSquare className="w-3.5 h-3.5 text-emerald-600" />
               {filteredStudents.every((s) => selectedStudentIds.includes(s.id))
@@ -140,30 +159,30 @@ export const StudentQrCardGeneratorModal: React.FC<StudentQrCardGeneratorModalPr
               <button
                 type="button"
                 onClick={() => setOrientation('portrait')}
-                className={`px-2.5 py-1 rounded-lg font-bold text-[10px] transition-all ${
+                className={`px-2.5 py-1 rounded-lg font-bold text-[10px] transition-all cursor-pointer ${
                   orientation === 'portrait'
                     ? 'bg-emerald-700 text-white shadow-2xs'
                     : 'text-slate-600 hover:text-slate-900'
                 }`}
               >
-                Portrait Lanyard
+                Model Portrait
               </button>
               <button
                 type="button"
                 onClick={() => setOrientation('landscape')}
-                className={`px-2.5 py-1 rounded-lg font-bold text-[10px] transition-all ${
+                className={`px-2.5 py-1 rounded-lg font-bold text-[10px] transition-all cursor-pointer ${
                   orientation === 'landscape'
                     ? 'bg-emerald-700 text-white shadow-2xs'
                     : 'text-slate-600 hover:text-slate-900'
                 }`}
               >
-                Landscape Card
+                Model Landscape
               </button>
             </div>
 
             <select
               value={displayMode}
-              onChange={(e) => setDisplayMode(e.target.value as any)}
+              onChange={(e) => setDisplayMode(e.target.value as 'qr_and_barcode' | 'qr_only' | 'barcode_only')}
               className="bg-white border border-slate-200 rounded-xl px-2.5 py-1.5 text-[11px] font-semibold text-slate-700 focus:outline-emerald-600 shadow-2xs"
             >
               <option value="qr_and_barcode">QR Code + Barcode</option>
@@ -173,7 +192,7 @@ export const StudentQrCardGeneratorModal: React.FC<StudentQrCardGeneratorModalPr
           </div>
         </div>
 
-        {/* Main Body: Left Student Selector Drawer, Right Printable Sheet Grid */}
+        {/* Main Body */}
         <div className="flex-1 overflow-hidden grid grid-cols-1 lg:grid-cols-12 min-h-0">
           {/* Left Student Checkbox List */}
           <div className="lg:col-span-4 border-r border-slate-200 bg-slate-50/70 p-3 overflow-y-auto max-h-[60vh] lg:max-h-none space-y-1.5">
@@ -218,12 +237,11 @@ export const StudentQrCardGeneratorModal: React.FC<StudentQrCardGeneratorModalPr
 
           {/* Right Sheet Preview */}
           <div className="lg:col-span-8 p-6 overflow-y-auto bg-slate-200/50 flex flex-col items-center">
-            {/* Sheet Instructions */}
             <div className="w-full max-w-2xl mb-4 p-3 rounded-2xl bg-white border border-emerald-200 flex items-center justify-between text-xs text-emerald-900 shadow-2xs">
               <div className="flex items-center gap-2">
                 <Info className="w-4 h-4 text-emerald-600 shrink-0" />
                 <span>
-                  Pratinjau Lembar Cetak A4: Siap dipotong dan dimasukkan ke dalam plastik tali lanyard santri.
+                  Klik tombol PDF pada kartu atau unduh semua kartu terpilih (1 file PDF per anak).
                 </span>
               </div>
               <span className="font-mono font-bold text-[11px] text-emerald-700 shrink-0">
@@ -231,7 +249,6 @@ export const StudentQrCardGeneratorModal: React.FC<StudentQrCardGeneratorModalPr
               </span>
             </div>
 
-            {/* Printable Multi-Card Sheet */}
             {selectedStudents.length === 0 ? (
               <div className="h-64 flex flex-col items-center justify-center text-slate-400 text-xs">
                 <QrCode className="w-12 h-12 mb-2 text-slate-300 stroke-1" />
@@ -240,12 +257,22 @@ export const StudentQrCardGeneratorModal: React.FC<StudentQrCardGeneratorModalPr
             ) : (
               <div className="print-sheet-area flex flex-wrap justify-center gap-4 max-w-3xl">
                 {selectedStudents.map((std) => (
-                  <div key={std.id} className="relative group">
+                  <div key={std.id} className="relative group flex flex-col items-center gap-2">
                     <StudentQrCard
                       student={std}
                       orientation={orientation}
                       displayMode={displayMode}
                     />
+                    <button
+                      type="button"
+                      onClick={() =>
+                        exportStudentIdCardPDF(std, { orientation, schoolProfile, displayMode })
+                      }
+                      className="px-3 py-1.5 bg-emerald-700 hover:bg-emerald-800 text-white text-[11px] font-bold rounded-xl shadow-xs flex items-center gap-1.5 cursor-pointer"
+                    >
+                      <Download className="w-3.5 h-3.5" />
+                      PDF {std.nickName || std.name.split(' ')[0]} ({orientation === 'landscape' ? 'Landscape' : 'Portrait'})
+                    </button>
                   </div>
                 ))}
               </div>
@@ -256,20 +283,36 @@ export const StudentQrCardGeneratorModal: React.FC<StudentQrCardGeneratorModalPr
         {/* Footer Actions */}
         <div className="p-4 bg-white border-t border-slate-200 flex flex-wrap items-center justify-between gap-3">
           <div className="text-xs text-slate-500">
-            Mencetak <strong>{selectedStudents.length}</strong> kartu santri ber-QR Code dengan resolusi tinggi.
+            Menyiapkan <strong>{selectedStudents.length}</strong> file PDF kartu siswa model{' '}
+            <strong>{orientation === 'landscape' ? 'Landscape' : 'Portrait'}</strong>.
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             <button
+              type="button"
               onClick={handlePrint}
               disabled={selectedStudents.length === 0}
-              className="px-6 py-2.5 bg-emerald-700 hover:bg-emerald-800 disabled:bg-slate-300 text-white font-bold text-xs rounded-xl shadow-md transition-all flex items-center gap-2"
+              className="px-4 py-2.5 bg-slate-100 hover:bg-slate-200 disabled:bg-slate-100 text-slate-700 font-bold text-xs rounded-xl transition-all flex items-center gap-1.5 cursor-pointer"
             >
-              <Printer className="w-4 h-4" /> Cetak Kartu Santri Terpilih ({selectedStudents.length})
+              <Printer className="w-4 h-4" /> Cetak Browser
             </button>
             <button
+              type="button"
+              onClick={handleDownloadSelectedPDFs}
+              disabled={selectedStudents.length === 0 || isExportingBatch}
+              className="px-5 py-2.5 bg-emerald-700 hover:bg-emerald-800 disabled:bg-slate-300 text-white font-bold text-xs rounded-xl shadow-md transition-all flex items-center gap-2 cursor-pointer"
+            >
+              {isExportingBatch ? (
+                <Loader2 className="w-4 h-4 animate-spin" />
+              ) : (
+                <Download className="w-4 h-4" />
+              )}
+              Unduh PDF Per Anak ({selectedStudents.length})
+            </button>
+            <button
+              type="button"
               onClick={onClose}
-              className="px-4 py-2.5 bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold text-xs rounded-xl transition-all"
+              className="px-4 py-2.5 bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold text-xs rounded-xl transition-all cursor-pointer"
             >
               Tutup
             </button>

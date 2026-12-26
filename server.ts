@@ -49,9 +49,12 @@ let accountsTableStatus: SupabaseConnectionState =
 let supabaseLastError: string | null = null;
 let lastCloudSyncAt: string | null = null;
 
+let supabaseRealtimeConnected = false;
+
 const buildDatabaseHealth = () => ({
   supabaseStatus: supabaseState,
   accountsTableStatus,
+  supabaseRealtimeReady: supabaseRealtimeConnected,
   storage: supabaseState === 'connected' ? ('supabase+local-cache' as const) : ('local-cache' as const),
   supabaseProjectUrl: SUPABASE_URL || null,
   supabaseHint: supabaseLastError && supabaseState !== 'connected' ? supabaseLastError : null,
@@ -601,6 +604,116 @@ const syncNormalizedTablesToSupabase = async (
   } catch {
     // Optional normalized table
   }
+
+  // 4. Optional normalized mirror tables: students, teachers, staff, halaqoh_groups, halaqoh_assessments, spp_invoices
+  const syncOptionalTable = async (
+    tableName: string,
+    snapshotKey: string,
+    mapper: (row: Record<string, unknown>) => Record<string, unknown>
+  ) => {
+    try {
+      const deleted = Array.isArray(deletedIdsByKey[snapshotKey])
+        ? deletedIdsByKey[snapshotKey].map(String)
+        : [];
+      if (deleted.length > 0) {
+        await supabase.from(tableName).delete().in('id', deleted);
+      }
+      const list = snapshot[snapshotKey];
+      if (Array.isArray(list) && list.length > 0) {
+        const rows = (list as Array<Record<string, unknown>>)
+          .filter((r) => r && r.id)
+          .map(mapper);
+        if (rows.length > 0) {
+          await supabase.from(tableName).upsert(rows, { onConflict: 'id' });
+        }
+      }
+    } catch {
+      // Optional normalized table: ignore if not yet created in Supabase
+    }
+  };
+
+  await syncOptionalTable('students', 'students', (r) => ({
+    id: String(r.id),
+    nisn: String(r.nisn || ''),
+    name: String(r.name || ''),
+    nick_name: String(r.nickName || ''),
+    gender: String(r.gender || 'L'),
+    class_name: String(r.className || ''),
+    halaqoh_group: String(r.halaqohGroup || ''),
+    parent_name: String(r.parentName || ''),
+    parent_phone: String(r.parentPhone || ''),
+    parent_email: r.parentEmail ? String(r.parentEmail) : null,
+    address: String(r.address || ''),
+    birth_date: String(r.birthDate || ''),
+    updated_at: nowIso
+  }));
+
+  await syncOptionalTable('teachers', 'teachers', (r) => ({
+    id: String(r.id),
+    nuptk: String(r.nuptk || ''),
+    name: String(r.name || ''),
+    gender: String(r.gender || 'P'),
+    position: String(r.position || ''),
+    assigned_duty: r.assignedDuty ? String(r.assignedDuty) : null,
+    phone: String(r.phone || ''),
+    email: String(r.email || ''),
+    status: String(r.status || 'Aktif'),
+    updated_at: nowIso
+  }));
+
+  await syncOptionalTable('staff', 'staff', (r) => ({
+    id: String(r.id),
+    nip: String(r.nip || ''),
+    name: String(r.name || ''),
+    department: String(r.department || ''),
+    position: String(r.position || ''),
+    assigned_duty: r.assignedDuty ? String(r.assignedDuty) : null,
+    phone: String(r.phone || ''),
+    status: String(r.status || 'Aktif'),
+    updated_at: nowIso
+  }));
+
+  await syncOptionalTable('halaqoh_groups', 'halaqohGroups', (r) => ({
+    id: String(r.id),
+    name: String(r.name || ''),
+    short_name: String(r.shortName || ''),
+    mentor_teacher_id: r.mentorTeacherId ? String(r.mentorTeacherId) : null,
+    mentor_name: String(r.mentorName || ''),
+    focus: String(r.focus || ''),
+    target_level: String(r.targetLevel || ''),
+    room: String(r.room || ''),
+    schedule_time: String(r.scheduleTime || ''),
+    updated_at: nowIso
+  }));
+
+  await syncOptionalTable('halaqoh_assessments', 'halaqohAssessments', (r) => ({
+    id: String(r.id),
+    student_id: String(r.studentId || ''),
+    student_name: String(r.studentName || ''),
+    category: String(r.category || 'Tahfidz'),
+    date: String(r.date || ''),
+    surah_or_iqro: String(r.surahOrIqro || ''),
+    grade: String(r.grade || ''),
+    notes: r.notes ? String(r.notes) : null,
+    teacher_name: String(r.teacherName || ''),
+    updated_at: nowIso
+  }));
+
+  await syncOptionalTable('spp_invoices', 'sppInvoices', (r) => ({
+    id: String(r.id),
+    student_id: String(r.studentId || ''),
+    student_name: String(r.studentName || ''),
+    class_name: String(r.className || ''),
+    payment_group: r.paymentGroup ? String(r.paymentGroup) : 'spp',
+    category: String(r.category || ''),
+    month_year: String(r.monthYear || ''),
+    amount: Number(r.amount || 0),
+    status: String(r.status || 'BELUM BAYAR'),
+    paid_date: r.paidDate ? String(r.paidDate) : null,
+    payment_method: r.paymentMethod ? String(r.paymentMethod) : null,
+    description: r.description ? String(r.description) : null,
+    updated_at: nowIso
+  }));
 };
 
 const readStoreAsync = async (): Promise<PersistedStore> => {
@@ -843,11 +956,42 @@ async function startServer() {
   interface TrackedWs extends WebSocket {
     isAlive?: boolean;
     clientId?: string;
+    userName?: string;
+    userRole?: string;
   }
 
-  const sseClients = new Map<Response, string>();
+  interface LiveClientPresence {
+    clientId: string;
+    lastSeen: number;
+    userName?: string;
+    userRole?: string;
+  }
+
+  const sseClients = new Map<Response, LiveClientPresence>();
+  const httpLiveClients = new Map<string, LiveClientPresence>();
+
+  const pruneStaleHttpClients = () => {
+    const cutoff = Date.now() - 45_000;
+    httpLiveClients.forEach((entry, key) => {
+      if (entry.lastSeen < cutoff) {
+        httpLiveClients.delete(key);
+      }
+    });
+  };
+
+  const registerHttpClient = (clientId?: string, userName?: string, userRole?: string) => {
+    pruneStaleHttpClients();
+    if (!clientId) return;
+    httpLiveClients.set(clientId, {
+      clientId,
+      lastSeen: Date.now(),
+      userName: userName || undefined,
+      userRole: userRole || undefined
+    });
+  };
 
   const getConnectedClientsCount = (): number => {
+    pruneStaleHttpClients();
     const uniqueIds = new Set<string>();
     let anonymousCount = 0;
     wss.clients.forEach((client) => {
@@ -860,11 +1004,16 @@ async function startServer() {
         }
       }
     });
-    sseClients.forEach((cid) => {
-      if (cid) {
-        uniqueIds.add(cid);
+    sseClients.forEach((entry) => {
+      if (entry.clientId) {
+        uniqueIds.add(entry.clientId);
       } else {
         anonymousCount++;
+      }
+    });
+    httpLiveClients.forEach((_entry, cid) => {
+      if (cid) {
+        uniqueIds.add(cid);
       }
     });
     return uniqueIds.size + anonymousCount;
@@ -933,9 +1082,26 @@ async function startServer() {
     }
   };
 
-  // Subscribe to Supabase Realtime for cross-container sync (ais-dev <-> ais-pre)
-  if (supabase) {
-    realtimeChannel = supabase
+  // Subscribe to Supabase Realtime for cross-container sync (ais-dev <-> ais-pre) with auto-reconnect
+  let supabaseResubscribeTimer: ReturnType<typeof setTimeout> | null = null;
+  const ensureSupabaseRealtimeSubscribed = () => {
+    if (!supabase) return;
+    if (realtimeChannel && realtimeChannelReady) return;
+    if (supabaseResubscribeTimer) {
+      clearTimeout(supabaseResubscribeTimer);
+      supabaseResubscribeTimer = null;
+    }
+    if (realtimeChannel) {
+      try {
+        void supabase.removeChannel(realtimeChannel);
+      } catch {
+        // ignore channel cleanup error
+      }
+      realtimeChannel = null;
+      realtimeChannelReady = false;
+    }
+
+    const channel = supabase
       .channel(SUPABASE_CHANNEL_NAME)
       .on('broadcast', { event: 'store:updated' }, ({ payload }) => {
         const data = (payload || {}) as {
@@ -986,7 +1152,23 @@ async function startServer() {
       )
       .subscribe((status) => {
         realtimeChannelReady = status === 'SUBSCRIBED';
+        supabaseRealtimeConnected = realtimeChannelReady;
+        if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT' || status === 'CLOSED') {
+          if (!supabaseResubscribeTimer) {
+            supabaseResubscribeTimer = setTimeout(() => {
+              supabaseResubscribeTimer = null;
+              ensureSupabaseRealtimeSubscribed();
+            }, 3500);
+            supabaseResubscribeTimer.unref?.();
+          }
+        }
       });
+
+    realtimeChannel = channel;
+  };
+
+  if (supabase) {
+    ensureSupabaseRealtimeSubscribed();
   }
 
   httpServer.on('upgrade', (request, socket, head) => {
@@ -996,8 +1178,6 @@ async function startServer() {
         wss.handleUpgrade(request, socket, head, (ws) => {
           wss.emit('connection', ws, request);
         });
-      } else {
-        socket.destroy();
       }
     } catch {
       socket.destroy();
@@ -1006,14 +1186,20 @@ async function startServer() {
 
   wss.on('connection', async (ws: TrackedWs, req) => {
     let clientId = '';
+    let userName = '';
+    let userRole = '';
     try {
-      const urlObj = new URL(req.url || '/', `http://${requestHost(req)}`);
+      const urlObj = new URL(req.url || '/', requestHost(req));
       clientId = urlObj.searchParams.get('clientId') || '';
+      userName = urlObj.searchParams.get('userName') || '';
+      userRole = urlObj.searchParams.get('userRole') || '';
     } catch {
       clientId = '';
     }
     ws.isAlive = true;
     ws.clientId = clientId || `ws-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+    ws.userName = userName || undefined;
+    ws.userRole = userRole || undefined;
 
     ws.on('pong', () => {
       ws.isAlive = true;
@@ -1028,6 +1214,7 @@ async function startServer() {
           JSON.stringify({
             type: 'realtime:init',
             meta: buildMeta(store, count),
+            database: buildDatabaseHealth(),
             snapshot: store.publishedSnapshot,
             connectedClients: count
           })
@@ -1070,6 +1257,7 @@ async function startServer() {
               JSON.stringify({
                 type: 'realtime:init',
                 meta: buildMeta(latestStore, currentCount),
+                database: buildDatabaseHealth(),
                 snapshot: latestStore.publishedSnapshot,
                 connectedClients: currentCount
               })
@@ -1120,6 +1308,7 @@ async function startServer() {
   });
 
   app.get('/api/health', async (_req: Request, res: Response) => {
+    ensureSupabaseRealtimeSubscribed();
     await readStoreAsync();
     const db = buildDatabaseHealth();
     res.json({
@@ -1129,6 +1318,215 @@ async function startServer() {
       ...db,
       database: db,
       connectedClients: getConnectedClientsCount(),
+      timestamp: new Date().toISOString()
+    });
+  });
+
+  app.get('/api/supabase/status', async (_req: Request, res: Response) => {
+    ensureSupabaseRealtimeSubscribed();
+    const store = await readStoreAsync();
+    const db = buildDatabaseHealth();
+    const tableStats: Record<string, { connected: boolean; count: number | null }> = {};
+    const coreTables = [
+      'portal_store',
+      'portal_accounts',
+      'portal_updates',
+      'work_schedules',
+      'student_attendance',
+      'teacher_attendance'
+    ];
+    const optionalTables = [
+      'students',
+      'teachers',
+      'staff',
+      'halaqoh_groups',
+      'halaqoh_assessments',
+      'spp_invoices'
+    ];
+    const optionalTableStats: Record<string, { connected: boolean; count: number | null }> = {};
+    if (supabase) {
+      await Promise.all([
+        ...coreTables.map(async (tableName) => {
+          try {
+            const { count, error } = await supabase
+              .from(tableName)
+              .select('*', { count: 'exact', head: true });
+            tableStats[tableName] = {
+              connected: !error,
+              count: error ? null : Number(count ?? 0)
+            };
+          } catch {
+            tableStats[tableName] = { connected: false, count: null };
+          }
+        }),
+        ...optionalTables.map(async (tableName) => {
+          try {
+            const { count, error } = await supabase
+              .from(tableName)
+              .select('*', { count: 'exact', head: true });
+            optionalTableStats[tableName] = {
+              connected: !error,
+              count: error ? null : Number(count ?? 0)
+            };
+          } catch {
+            optionalTableStats[tableName] = { connected: false, count: null };
+          }
+        })
+      ]);
+    }
+    res.json({
+      success: db.supabaseStatus === 'connected',
+      connected: db.supabaseStatus === 'connected',
+      realtimeChannelReady,
+      database: db,
+      publishedVersion: store.publishedVersion,
+      connectedClients: getConnectedClientsCount(),
+      tables: tableStats,
+      optionalTables: optionalTableStats,
+      timestamp: new Date().toISOString()
+    });
+  });
+
+  app.get('/api/integrations', async (req: Request, res: Response) => {
+    ensureSupabaseRealtimeSubscribed();
+    const store = await readStoreAsync();
+    const db = buildDatabaseHealth();
+
+    const forwardedProto = String(req.headers['x-forwarded-proto'] || req.protocol || 'https')
+      .split(',')[0]
+      .trim();
+    const forwardedHost = String(req.headers['x-forwarded-host'] || req.headers.host || '')
+      .split(',')[0]
+      .trim();
+    const requestOrigin = forwardedHost ? `${forwardedProto}://${forwardedHost}` : '';
+
+    const rawEnvAppUrl = String(process.env.APP_URL || '').trim();
+    const envAppUrl =
+      rawEnvAppUrl && rawEnvAppUrl !== 'MY_APP_URL' && /^https?:\/\//i.test(rawEnvAppUrl)
+        ? rawEnvAppUrl.replace(/\/+$/, '')
+        : '';
+
+    const activeOrigin = requestOrigin || envAppUrl || 'http://localhost:3000';
+    const sharedPublicOrigin = activeOrigin.includes('://ais-dev-')
+      ? activeOrigin.replace('://ais-dev-', '://ais-pre-')
+      : envAppUrl && envAppUrl.includes('://ais-dev-')
+      ? envAppUrl.replace('://ais-dev-', '://ais-pre-')
+      : activeOrigin;
+
+    const extractHost = (urlStr: string): string => {
+      try {
+        return new URL(urlStr).host;
+      } catch {
+        return urlStr.replace(/^https?:\/\//i, '').replace(/\/.*$/, '');
+      }
+    };
+
+    const activeHost = extractHost(activeOrigin);
+    const sharedPublicHost = extractHost(sharedPublicOrigin);
+    const supabaseHost = SUPABASE_URL ? extractHost(SUPABASE_URL) : '';
+    const wsProtocol = activeOrigin.startsWith('https://') ? 'wss' : 'ws';
+    const mapsConfigured = Boolean(
+      (process.env.VITE_GOOGLE_MAPS_API_KEY &&
+        process.env.VITE_GOOGLE_MAPS_API_KEY !== 'MY_GOOGLE_MAPS_API_KEY') ||
+        (process.env.GOOGLE_MAPS_API_KEY &&
+          process.env.GOOGLE_MAPS_API_KEY !== 'MY_GOOGLE_MAPS_API_KEY')
+    );
+
+    const domains = [
+      {
+        id: 'portal-public',
+        name: 'Domain Portal Publik (Pengguna)',
+        category: 'portal',
+        domain: sharedPublicHost,
+        url: sharedPublicOrigin,
+        protocol: sharedPublicOrigin.startsWith('https://') ? 'HTTPS' : 'HTTP',
+        status: 'connected' as const,
+        description:
+          'Domain utama yang digunakan Kepala Sekolah, Guru, Karyawan, dan Wali Murid untuk mengakses aplikasi.',
+        detail: `Versi live v${store.publishedVersion || 1}`
+      },
+      {
+        id: 'portal-active',
+        name: 'Domain Sesi Aktif Saat Ini',
+        category: 'portal',
+        domain: activeHost,
+        url: activeOrigin,
+        protocol: activeOrigin.startsWith('https://') ? 'HTTPS' : 'HTTP',
+        status: 'connected' as const,
+        description:
+          'Alamat host yang sedang melayani permintaan halaman, API server, dan pemasangan PWA di perangkat ini.',
+        detail: `${getConnectedClientsCount()} perangkat aktif`
+      },
+      {
+        id: 'supabase-cloud',
+        name: 'Database Cloud Supabase',
+        category: 'database',
+        domain: supabaseHost || 'Belum dikonfigurasi',
+        url: SUPABASE_URL || '',
+        protocol: 'HTTPS / PostgreSQL',
+        status:
+          db.supabaseStatus === 'connected'
+            ? ('connected' as const)
+            : supabaseHost
+            ? ('warning' as const)
+            : ('unconfigured' as const),
+        description:
+          'Penyimpanan utama data sekolah, akun pengguna, absensi santri & guru, halaqoh, jadwal kerja, serta SPP.',
+        detail: realtimeChannelReady
+          ? 'Database & Realtime aktif'
+          : db.supabaseStatus === 'connected'
+          ? 'Database tersambung'
+          : 'Menunggu sinkronisasi'
+      },
+      {
+        id: 'realtime-channel',
+        name: 'Saluran Real-Time Portal',
+        category: 'portal',
+        domain: `${activeHost}/ws`,
+        url: `${wsProtocol}://${activeHost}/ws`,
+        protocol: wsProtocol.toUpperCase() + ' / SSE',
+        status: 'connected' as const,
+        description:
+          'Sinkronisasi otomatis dua arah antara server portal dan semua perangkat pengguna tanpa perlu muat ulang.',
+        detail: realtimeChannelReady ? 'Terhubung dengan Supabase Realtime' : 'Mode sinkron portal aktif'
+      },
+      {
+        id: 'google-maps',
+        name: 'Google Maps & Pelacakan Safe Zone',
+        category: 'external',
+        domain: 'maps.googleapis.com',
+        url: 'https://maps.googleapis.com',
+        protocol: 'HTTPS',
+        status: mapsConfigured ? ('connected' as const) : ('ready' as const),
+        description:
+          'Integrasi peta lokasi sekolah dan radius kehadiran GPS (Safe Zone) pada menu absensi & pelacakan.',
+        detail: mapsConfigured ? 'API Maps aktif' : 'Mode koordinat GPS bawaan'
+      },
+      {
+        id: 'whatsapp-share',
+        name: 'Gerbang Berbagi WhatsApp',
+        category: 'external',
+        domain: 'wa.me',
+        url: 'https://wa.me',
+        protocol: 'HTTPS',
+        status: 'connected' as const,
+        description:
+          'Integrasi pengiriman cepat link portal, mutabaah halaqoh, pengumuman, dan informasi pembayaran ke Wali Murid.',
+        detail: 'Siap digunakan'
+      }
+    ];
+
+    res.json({
+      success: true,
+      activeDomain: activeHost,
+      publicDomain: sharedPublicHost,
+      supabaseDomain: supabaseHost || null,
+      supabaseConnected: db.supabaseStatus === 'connected',
+      realtimeChannelReady,
+      publishedVersion: store.publishedVersion,
+      connectedClients: getConnectedClientsCount(),
+      lastCloudSyncAt: db.lastCloudSyncAt,
+      domains,
       timestamp: new Date().toISOString()
     });
   });
@@ -1468,8 +1866,21 @@ async function startServer() {
       typeof req.query.clientId === 'string' && req.query.clientId
         ? req.query.clientId
         : `sse-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
-    sseClients.set(res, cid);
+    const userName = typeof req.query.userName === 'string' ? req.query.userName : undefined;
+    const userRole = typeof req.query.userRole === 'string' ? req.query.userRole : undefined;
 
+    sseClients.set(res, {
+      clientId: cid,
+      lastSeen: Date.now(),
+      userName,
+      userRole
+    });
+
+    if (!res.writableEnded) {
+      res.write(': connected\n\n');
+    }
+
+    ensureSupabaseRealtimeSubscribed();
     const store = await readStoreAsync();
     const count = getConnectedClientsCount();
     if (!res.writableEnded) {
@@ -1477,11 +1888,17 @@ async function startServer() {
         `data: ${JSON.stringify({
           type: 'realtime:init',
           meta: buildMeta(store, count),
+          database: buildDatabaseHealth(),
           snapshot: store.publishedSnapshot,
           connectedClients: count
         })}\n\n`
       );
     }
+
+    broadcastRealtime({
+      type: 'presence:update',
+      connectedClients: count
+    });
 
     const keepAlive = setInterval(() => {
       try {
@@ -1492,13 +1909,77 @@ async function startServer() {
       }
     }, 15_000);
 
-    req.on('close', () => {
+    const cleanupSse = () => {
       clearInterval(keepAlive);
-      sseClients.delete(res);
-      broadcastRealtime({
-        type: 'presence:update',
-        connectedClients: getConnectedClientsCount()
-      });
+      if (sseClients.delete(res)) {
+        broadcastRealtime({
+          type: 'presence:update',
+          connectedClients: getConnectedClientsCount()
+        });
+      }
+    };
+
+    req.on('close', cleanupSse);
+    res.on('error', cleanupSse);
+  });
+
+  app.post('/api/realtime/activate', async (req: Request, res: Response) => {
+    const body = (req.body || {}) as {
+      clientId?: string;
+      userName?: string;
+      userRole?: string;
+    };
+    const cid =
+      (typeof body.clientId === 'string' && body.clientId.trim()) ||
+      req.header('x-client-id') ||
+      `live-${Date.now()}`;
+    registerHttpClient(cid, body.userName, body.userRole);
+    ensureSupabaseRealtimeSubscribed();
+    const store = await readStoreAsync();
+    const count = getConnectedClientsCount();
+    broadcastRealtime({
+      type: 'presence:update',
+      connectedClients: count
+    });
+    res.json({
+      success: true,
+      online: true,
+      supabaseRealtimeReady: realtimeChannelReady,
+      connectedClients: count,
+      meta: buildMeta(store, count),
+      database: buildDatabaseHealth(),
+      snapshot: store.publishedSnapshot,
+      timestamp: new Date().toISOString()
+    });
+  });
+
+  app.get('/api/realtime/poll', async (req: Request, res: Response) => {
+    const cid =
+      (typeof req.query.clientId === 'string' && req.query.clientId.trim()) ||
+      req.header('x-client-id') ||
+      '';
+    const userName = typeof req.query.userName === 'string' ? req.query.userName : undefined;
+    const userRole = typeof req.query.userRole === 'string' ? req.query.userRole : undefined;
+    const sinceVersion = Number(req.query.sinceVersion ?? -1);
+    if (cid) {
+      registerHttpClient(cid, userName, userRole);
+    }
+    ensureSupabaseRealtimeSubscribed();
+    const store = await readStoreAsync();
+    const count = getConnectedClientsCount();
+    const includeSnapshot =
+      Boolean(store.publishedSnapshot) &&
+      (Number.isNaN(sinceVersion) || sinceVersion < 0 || store.publishedVersion !== sinceVersion);
+
+    res.json({
+      success: true,
+      online: true,
+      supabaseRealtimeReady: realtimeChannelReady,
+      connectedClients: count,
+      meta: buildMeta(store, count),
+      database: buildDatabaseHealth(),
+      ...(includeSnapshot ? { snapshot: store.publishedSnapshot } : {}),
+      timestamp: new Date().toISOString()
     });
   });
 
@@ -1692,6 +2173,7 @@ async function startServer() {
       broadcastRealtime({
         type: 'snapshot:updated',
         meta,
+        database,
         snapshot: targetSnapshot,
         sourceClientId: body.clientId || req.header('x-client-id') || null,
         actionLabel,
@@ -1863,6 +2345,7 @@ async function startServer() {
       broadcastRealtime({
         type: 'snapshot:updated',
         meta,
+        database,
         snapshot: nextSnapshot,
         sourceClientId: body.clientId || req.header('x-client-id') || null,
         actionLabel,
@@ -1994,6 +2477,7 @@ async function startServer() {
       broadcastRealtime({
         type: 'snapshot:updated',
         meta,
+        database: buildDatabaseHealth(),
         snapshot: targetSnapshot,
         sourceClientId: body.clientId || req.header('x-client-id') || null,
         actionLabel: note,
@@ -2045,7 +2529,15 @@ async function startServer() {
   if (process.env.NODE_ENV !== 'production') {
     const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({
-      server: { middlewareMode: true },
+      server: {
+        middlewareMode: true,
+        hmr: false,
+        allowedHosts: true,
+        ws: {
+          server: httpServer,
+          path: '/__vite_hmr'
+        }
+      },
       appType: 'spa'
     });
     app.use(vite.middlewares);

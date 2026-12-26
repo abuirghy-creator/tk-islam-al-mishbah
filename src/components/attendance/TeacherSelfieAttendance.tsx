@@ -28,7 +28,18 @@ import {
   FileSpreadsheet,
   LogIn,
   LogOut,
-  CalendarDays
+  CalendarDays,
+  Image as ImageIcon,
+  Search,
+  Maximize2,
+  SwitchCamera,
+  ImagePlus,
+  Pencil,
+  Trash2,
+  ImageOff,
+  CheckSquare,
+  Square,
+  Smartphone
 } from 'lucide-react';
 import confetti from 'canvas-confetti';
 import { LeaveType, LeaveRequest, StaffPosition, STAFF_POSITIONS, TeacherAttendanceRecord } from '../../types';
@@ -42,6 +53,8 @@ import {
 } from '../../services/excelService';
 import { WorkScheduleSettingsPanel } from './WorkScheduleSettingsPanel';
 import { getPersonCategory, getScheduleForDate } from '../../utils/workSchedule';
+import { TeacherSelfiePreviewModal, SelfiePreviewTarget } from './TeacherSelfiePreviewModal';
+import { TeacherSelfieThumbnails } from './TeacherSelfieThumbnails';
 
 const INDONESIAN_MONTHS_SHORT = [
   'Januari',
@@ -72,9 +85,13 @@ export const TeacherSelfieAttendance: React.FC = () => {
     users,
     teachers,
     staff,
+    halaqohGroups,
     teacherAttendance,
     recordTeacherAttendance,
     upsertTeacherAttendance,
+    updateTeacherAttendanceEntry,
+    deleteTeacherAttendanceRecord,
+    bulkDeleteTeacherAttendanceGallery,
     leaveRequests,
     submitLeaveRequest,
     approveLeaveRequest,
@@ -89,8 +106,258 @@ export const TeacherSelfieAttendance: React.FC = () => {
   const todayDateStr = new Date().toISOString().split('T')[0];
 
   // Active Main SubTab
-  const [activeSubTab, setActiveSubTab] = useState<'attendance' | 'leaves' | 'recap' | 'schedule'>('attendance');
+  const [activeSubTab, setActiveSubTab] = useState<'attendance' | 'gallery' | 'leaves' | 'recap' | 'schedule'>('attendance');
   const [attendanceMode, setAttendanceMode] = useState<'checkin' | 'checkout'>('checkin');
+  const [previewSelfieTarget, setPreviewSelfieTarget] = useState<SelfiePreviewTarget | null>(null);
+
+  // Selfie Gallery SubTab States
+  const canEditGallery = currentUser.role !== 'ortu';
+  const [galleryDateFilter, setGalleryDateFilter] = useState<string>('');
+  const [galleryCategory, setGalleryCategory] = useState<'all' | 'teacher' | 'staff'>('all');
+  const [galleryPhotoMode, setGalleryPhotoMode] = useState<'all' | 'checkin' | 'checkout'>('all');
+  const [gallerySearch, setGallerySearch] = useState<string>('');
+  const [galleryFeedback, setGalleryFeedback] = useState<{ ok: boolean; text: string } | null>(null);
+  const [brokenGalleryPhotos, setBrokenGalleryPhotos] = useState<Record<string, boolean>>({});
+  const editCheckinInputRef = useRef<HTMLInputElement | null>(null);
+  const editCheckoutInputRef = useRef<HTMLInputElement | null>(null);
+  const [editGalleryError, setEditGalleryError] = useState<string | null>(null);
+  const [editGalleryTarget, setEditGalleryTarget] = useState<{
+    recordId: string;
+    teacherId: string;
+    teacherName: string;
+    roleLabel: string;
+    categoryLabel: string;
+    date: string;
+    status: TeacherAttendanceRecord['status'];
+    time: string;
+    checkOutTime: string;
+    notes: string;
+    checkOutNotes: string;
+    selfieUrl: string;
+    checkOutSelfieUrl: string;
+  } | null>(null);
+  const [deleteGalleryTarget, setDeleteGalleryTarget] = useState<{
+    record: TeacherAttendanceRecord;
+    roleLabel: string;
+    categoryLabel: string;
+    deleteScope: 'photos-only' | 'checkin-only' | 'checkout-only' | 'full-record';
+  } | null>(null);
+  const [selectedGalleryIds, setSelectedGalleryIds] = useState<string[]>([]);
+  const [bulkDeleteGalleryModal, setBulkDeleteGalleryModal] = useState<{
+    recordIds: string[];
+    scope: 'photos-only' | 'full-record';
+  } | null>(null);
+
+  useEffect(() => {
+    if (!editGalleryTarget && !deleteGalleryTarget && !bulkDeleteGalleryModal) return;
+    const handleEsc = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setEditGalleryTarget(null);
+        setDeleteGalleryTarget(null);
+        setBulkDeleteGalleryModal(null);
+      }
+    };
+    window.addEventListener('keydown', handleEsc);
+    return () => window.removeEventListener('keydown', handleEsc);
+  }, [editGalleryTarget, deleteGalleryTarget, bulkDeleteGalleryModal]);
+
+  const toggleGallerySelection = (recordId: string) => {
+    setSelectedGalleryIds((prev) =>
+      prev.includes(recordId) ? prev.filter((id) => id !== recordId) : [...prev, recordId]
+    );
+  };
+
+  const handleConfirmBulkDeleteGallery = () => {
+    if (!bulkDeleteGalleryModal || bulkDeleteGalleryModal.recordIds.length === 0) return;
+    const { recordIds, scope } = bulkDeleteGalleryModal;
+    bulkDeleteTeacherAttendanceGallery(recordIds, scope);
+    setSelectedGalleryIds((prev) => prev.filter((id) => !recordIds.includes(id)));
+    setGalleryFeedback({
+      ok: true,
+      text:
+        scope === 'full-record'
+          ? `${recordIds.length} foto selfie beserta catatan absensi berhasil dihapus.`
+          : `${recordIds.length} foto selfie berhasil dihapus dari galeri (data jam absensi tetap disimpan).`
+    });
+    setBulkDeleteGalleryModal(null);
+  };
+
+  const openEditGalleryModal = (
+    rec: TeacherAttendanceRecord,
+    roleLabel: string,
+    categoryLabel: string
+  ) => {
+    setEditGalleryError(null);
+    setEditGalleryTarget({
+      recordId: rec.id,
+      teacherId: rec.teacherId,
+      teacherName: rec.teacherName,
+      roleLabel,
+      categoryLabel,
+      date: rec.date,
+      status: rec.status,
+      time: (rec.time || '07:15:00').slice(0, 5),
+      checkOutTime: rec.checkOutTime ? rec.checkOutTime.slice(0, 5) : '',
+      notes: rec.notes || '',
+      checkOutNotes: rec.checkOutNotes || '',
+      selfieUrl: rec.selfieUrl || '',
+      checkOutSelfieUrl: rec.checkOutSelfieUrl || ''
+    });
+  };
+
+  const openDeleteGalleryModal = (
+    rec: TeacherAttendanceRecord,
+    roleLabel: string,
+    categoryLabel: string,
+    preferredMode?: 'checkin' | 'checkout'
+  ) => {
+    const hasCheckin = Boolean(rec.selfieUrl?.trim());
+    const hasCheckout = Boolean(rec.checkOutSelfieUrl?.trim());
+    let defaultScope: 'photos-only' | 'checkin-only' | 'checkout-only' | 'full-record' = 'photos-only';
+    if (preferredMode === 'checkin' && hasCheckin && hasCheckout) {
+      defaultScope = 'checkin-only';
+    } else if (preferredMode === 'checkout' && hasCheckin && hasCheckout) {
+      defaultScope = 'checkout-only';
+    }
+    setDeleteGalleryTarget({
+      record: rec,
+      roleLabel,
+      categoryLabel,
+      deleteScope: defaultScope
+    });
+  };
+
+  const handleEditGalleryPhotoUpload = (
+    slot: 'checkin' | 'checkout',
+    e: React.ChangeEvent<HTMLInputElement>
+  ) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    if (!file.type.startsWith('image/')) {
+      setEditGalleryError('File foto harus berupa gambar (JPG, PNG, atau WEBP).');
+      return;
+    }
+    setEditGalleryError(null);
+    const reader = new FileReader();
+    reader.onload = () => {
+      const result = typeof reader.result === 'string' ? reader.result : '';
+      if (!result) return;
+      const img = new Image();
+      img.onload = () => {
+        const canvas = document.createElement('canvas');
+        const maxDim = 480;
+        const scale = Math.min(1, maxDim / Math.max(img.width || maxDim, img.height || maxDim));
+        canvas.width = Math.max(1, Math.round((img.width || maxDim) * scale));
+        canvas.height = Math.max(1, Math.round((img.height || maxDim) * scale));
+        const ctx = canvas.getContext('2d');
+        const dataUrl = (() => {
+          if (!ctx) return result;
+          ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+          ctx.fillStyle = 'rgba(0, 0, 0, 0.52)';
+          ctx.fillRect(10, canvas.height - 32, canvas.width - 20, 22);
+          ctx.fillStyle = '#ffffff';
+          ctx.font = 'bold 11px sans-serif';
+          ctx.fillText(`TK AL MISHBAH | ${new Date().toLocaleString('id-ID')}`, 16, canvas.height - 17);
+          return canvas.toDataURL('image/jpeg', 0.75);
+        })();
+        setEditGalleryTarget((prev) =>
+          prev
+            ? {
+                ...prev,
+                ...(slot === 'checkin' ? { selfieUrl: dataUrl } : { checkOutSelfieUrl: dataUrl })
+              }
+            : prev
+        );
+      };
+      img.onerror = () => {
+        setEditGalleryTarget((prev) =>
+          prev
+            ? {
+                ...prev,
+                ...(slot === 'checkin' ? { selfieUrl: result } : { checkOutSelfieUrl: result })
+              }
+            : prev
+        );
+      };
+      img.src = result;
+    };
+    reader.readAsDataURL(file);
+  };
+
+  const handleSaveEditGallery = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editGalleryTarget) return;
+    updateTeacherAttendanceEntry(editGalleryTarget.teacherId, editGalleryTarget.date, {
+      recordId: editGalleryTarget.recordId,
+      status: editGalleryTarget.status,
+      time: editGalleryTarget.time,
+      checkOutTime: editGalleryTarget.checkOutTime,
+      notes: editGalleryTarget.notes,
+      checkOutNotes: editGalleryTarget.checkOutNotes,
+      selfieUrl: editGalleryTarget.selfieUrl,
+      checkOutSelfieUrl: editGalleryTarget.checkOutSelfieUrl
+    });
+    setBrokenGalleryPhotos((prev) => {
+      const next = { ...prev };
+      delete next[`${editGalleryTarget.recordId}-in`];
+      delete next[`${editGalleryTarget.recordId}-out`];
+      return next;
+    });
+    const noPhotoLeft =
+      !editGalleryTarget.selfieUrl.trim() && !editGalleryTarget.checkOutSelfieUrl.trim();
+    setGalleryFeedback({
+      ok: true,
+      text: noPhotoLeft
+        ? `Perubahan disimpan. Foto selfie ${editGalleryTarget.teacherName} dihapus dari galeri (data presensi tetap ada).`
+        : `Galeri selfie ${editGalleryTarget.teacherName} (${editGalleryTarget.date}) berhasil diperbarui.`
+    });
+    setEditGalleryTarget(null);
+  };
+
+  const handleConfirmDeleteGallery = () => {
+    if (!deleteGalleryTarget) return;
+    const { record, deleteScope } = deleteGalleryTarget;
+    if (deleteScope === 'full-record') {
+      deleteTeacherAttendanceRecord(record.id);
+      setGalleryFeedback({
+        ok: true,
+        text: `Foto selfie dan catatan presensi ${record.teacherName} (${record.date}) berhasil dihapus.`
+      });
+    } else if (deleteScope === 'checkin-only') {
+      updateTeacherAttendanceEntry(record.teacherId, record.date, {
+        recordId: record.id,
+        status: record.status,
+        selfieUrl: ''
+      });
+      setGalleryFeedback({
+        ok: true,
+        text: `Foto selfie masuk ${record.teacherName} (${record.date}) berhasil dihapus.`
+      });
+    } else if (deleteScope === 'checkout-only') {
+      updateTeacherAttendanceEntry(record.teacherId, record.date, {
+        recordId: record.id,
+        status: record.status,
+        checkOutSelfieUrl: ''
+      });
+      setGalleryFeedback({
+        ok: true,
+        text: `Foto selfie keluar ${record.teacherName} (${record.date}) berhasil dihapus.`
+      });
+    } else {
+      updateTeacherAttendanceEntry(record.teacherId, record.date, {
+        recordId: record.id,
+        status: record.status,
+        selfieUrl: '',
+        checkOutSelfieUrl: ''
+      });
+      setGalleryFeedback({
+        ok: true,
+        text: `Foto selfie ${record.teacherName} (${record.date}) dihapus dari galeri.`
+      });
+    }
+    setDeleteGalleryTarget(null);
+  };
 
   // Recap SubTab States
   const [recapMode, setRecapMode] = useState<'daily' | 'monthly'>('daily');
@@ -99,6 +366,9 @@ export const TeacherSelfieAttendance: React.FC = () => {
   const [recapMonthKey, setRecapMonthKey] = useState<string>(todayDateStr.slice(0, 7));
 
   const todayTeacherRecords = teacherAttendance.filter((r) => r.date === todayDateStr);
+  const totalSelfieRecordsCount = teacherAttendance.filter(
+    (r) => Boolean(r.selfieUrl?.trim()) || Boolean(r.checkOutSelfieUrl?.trim())
+  ).length;
 
   const recapMonthOptions = React.useMemo(() => {
     const keys = new Set<string>();
@@ -116,20 +386,70 @@ export const TeacherSelfieAttendance: React.FC = () => {
   }, [teacherAttendance]);
 
   // Combined Teacher & Staff selection for attendance
-  const [selectedPersonType, setSelectedPersonType] = useState<'teacher' | 'staff'>('teacher');
+  const [selectedPersonType, setSelectedPersonType] = useState<'teacher' | 'staff'>(() =>
+    currentUser.relatedStaffId && !currentUser.relatedTeacherId ? 'staff' : 'teacher'
+  );
   const [selectedPersonId, setSelectedPersonId] = useState<string>(() => {
     if (currentUser.relatedTeacherId) return currentUser.relatedTeacherId;
     if (currentUser.relatedStaffId) return currentUser.relatedStaffId;
-    return teachers[0]?.id || 'tch-1';
+    return teachers[0]?.id || staff[0]?.id || 'tch-1';
   });
+
+  const lastSyncedUserIdRef = useRef<string>(currentUser.id);
+  useEffect(() => {
+    const userChanged = lastSyncedUserIdRef.current !== currentUser.id;
+    lastSyncedUserIdRef.current = currentUser.id;
+
+    const currentStillExists =
+      teachers.some((t) => t.id === selectedPersonId) || staff.some((s) => s.id === selectedPersonId);
+
+    if (!userChanged && currentStillExists) {
+      return;
+    }
+
+    if (currentUser.relatedTeacherId && teachers.some((t) => t.id === currentUser.relatedTeacherId)) {
+      setSelectedPersonType('teacher');
+      setSelectedPersonId(currentUser.relatedTeacherId);
+      return;
+    }
+    if (currentUser.relatedStaffId && staff.some((s) => s.id === currentUser.relatedStaffId)) {
+      setSelectedPersonType('staff');
+      setSelectedPersonId(currentUser.relatedStaffId);
+      return;
+    }
+    if (!currentStillExists) {
+      if (teachers[0]) {
+        setSelectedPersonType('teacher');
+        setSelectedPersonId(teachers[0].id);
+      } else if (staff[0]) {
+        setSelectedPersonType('staff');
+        setSelectedPersonId(staff[0].id);
+      }
+    }
+  }, [currentUser.id, currentUser.relatedTeacherId, currentUser.relatedStaffId, teachers, staff, selectedPersonId]);
 
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const photoFileInputRef = useRef<HTMLInputElement | null>(null);
+  const nativeCameraInputRef = useRef<HTMLInputElement | null>(null);
+  const streamRef = useRef<MediaStream | null>(null);
+  const cameraRequestIdRef = useRef<number>(0);
+  const mountedRef = useRef<boolean>(true);
   const [cameraActive, setCameraActive] = useState<boolean>(false);
+  const [cameraReady, setCameraReady] = useState<boolean>(false);
+  const [cameraLoading, setCameraLoading] = useState<boolean>(false);
+  const [cameraFacingMode, setCameraFacingMode] = useState<'user' | 'environment'>('user');
   const [cameraError, setCameraError] = useState<string>('');
   const [capturedPhoto, setCapturedPhoto] = useState<string | null>(null);
   const [selfieFeedback, setSelfieFeedback] = useState<string | null>(null);
   const [notes, setNotes] = useState<string>('Piket pagi & mengajar kelas sentra');
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
 
   // GPS state
   const [gpsLoading, setGpsLoading] = useState<boolean>(true);
@@ -210,41 +530,322 @@ export const TeacherSelfieAttendance: React.FC = () => {
     }
   };
 
-  // Start Camera
-  const startCamera = async () => {
-    setCameraError('');
-    try {
-      if (navigator.mediaDevices && navigator.mediaDevices.getUserMedia) {
-        const stream = await navigator.mediaDevices.getUserMedia({
-          video: { facingMode: 'user', width: { ideal: 640 }, height: { ideal: 480 } },
-          audio: false
-        });
-        if (videoRef.current) {
-          videoRef.current.srcObject = stream;
-          videoRef.current.play();
-          setCameraActive(true);
+  const stopCameraTracksOnly = () => {
+    if (streamRef.current) {
+      streamRef.current.getTracks().forEach((track) => {
+        try {
+          track.stop();
+        } catch {
+          // ignore
         }
-      } else {
-        setCameraError('Kamera tidak didukung pada peramban ini. Mengaktifkan mode simulator selfie.');
-      }
-    } catch {
-      setCameraError('Akses kamera tidak diizinkan. Anda dapat menggunakan tombol simulasi selfie instan.');
+      });
+      streamRef.current = null;
+    }
+    if (videoRef.current && videoRef.current.srcObject) {
+      const stream = videoRef.current.srcObject as MediaStream;
+      stream.getTracks().forEach((track) => {
+        try {
+          track.stop();
+        } catch {
+          // ignore
+        }
+      });
+      videoRef.current.srcObject = null;
     }
   };
 
   const stopCamera = () => {
-    if (videoRef.current && videoRef.current.srcObject) {
-      const stream = videoRef.current.srcObject as MediaStream;
-      stream.getTracks().forEach((track) => track.stop());
-      videoRef.current.srcObject = null;
+    cameraRequestIdRef.current += 1;
+    stopCameraTracksOnly();
+    if (mountedRef.current) {
+      setCameraActive(false);
+      setCameraReady(false);
+      setCameraLoading(false);
     }
-    setCameraActive(false);
+  };
+
+  const attachStreamToVideo = async (stream: MediaStream, reqId: number): Promise<boolean> => {
+    const video = videoRef.current;
+    if (!video || !mountedRef.current || reqId !== cameraRequestIdRef.current) {
+      return false;
+    }
+
+    video.muted = true;
+    video.playsInline = true;
+    video.setAttribute('playsinline', 'true');
+    video.setAttribute('webkit-playsinline', 'true');
+    video.srcObject = stream;
+
+    await new Promise<void>((resolve) => {
+      if (video.readyState >= 1) {
+        resolve();
+        return;
+      }
+      let settled = false;
+      const done = () => {
+        if (settled) return;
+        settled = true;
+        video.removeEventListener('loadedmetadata', done);
+        video.removeEventListener('canplay', done);
+        resolve();
+      };
+      video.addEventListener('loadedmetadata', done);
+      video.addEventListener('canplay', done);
+      window.setTimeout(done, 1500);
+    });
+
+    if (!mountedRef.current || reqId !== cameraRequestIdRef.current) {
+      return false;
+    }
+
+    try {
+      await video.play();
+    } catch {
+      // Ignore autoplay promise rejection when muted/playsInline fallback handles playback
+    }
+
+    return mountedRef.current && reqId === cameraRequestIdRef.current;
+  };
+
+  const getCameraErrorMessage = (err: unknown): string => {
+    const errObj = err as { name?: string; message?: string } | undefined;
+    const name = String(errObj?.name || '').toLowerCase();
+    const msg = String(errObj?.message || '').toLowerCase();
+
+    if (name === 'notallowederror' || name === 'permissiondeniederror' || msg.includes('permission') || msg.includes('denied')) {
+      return 'Izin kamera diblokir peramban. Ketuk ikon gembok/kamera di bilah alamat untuk mengizinkan, atau langsung gunakan tombol "Kamera HP".';
+    }
+    if (name === 'notreadableerror' || name === 'trackstarterror' || msg.includes('in use') || msg.includes('could not start')) {
+      return 'Kamera sedang dipakai aplikasi/tab lain atau baru dilepas. Tekan "Coba Hidupkan Kamera" atau gunakan tombol "Kamera HP".';
+    }
+    if (name === 'notfounderror' || name === 'devicesnotfounderror' || msg.includes('not found')) {
+      return 'Kamera browser tidak terdeteksi pada perangkat ini. Gunakan tombol "Kamera HP" atau "Pilih Foto dari Galeri".';
+    }
+    if (name === 'securityerror' || msg.includes('secure') || msg.includes('https')) {
+      return 'Akses kamera browser memerlukan koneksi HTTPS. Anda tetap dapat memakai tombol "Kamera HP" atau "Pilih Foto dari Galeri".';
+    }
+    return 'Kamera browser belum aktif. Silakan tekan "Coba Hidupkan Kamera" atau gunakan tombol "Kamera HP" / "Pilih Foto dari Galeri".';
+  };
+
+  // Start Camera (supports front or back camera freely, not restricted to face selfie)
+  const startCamera = async (facingOverride?: 'user' | 'environment', retryCount = 0) => {
+    const reqId = ++cameraRequestIdRef.current;
+    const targetFacing = facingOverride || cameraFacingMode;
+
+    if (mountedRef.current) {
+      setCameraError('');
+      setCameraLoading(true);
+      setCameraReady(false);
+    }
+
+    stopCameraTracksOnly();
+
+    if (
+      typeof window !== 'undefined' &&
+      window.isSecureContext === false &&
+      window.location.hostname !== 'localhost' &&
+      window.location.hostname !== '127.0.0.1'
+    ) {
+      if (mountedRef.current && reqId === cameraRequestIdRef.current) {
+        setCameraActive(false);
+        setCameraLoading(false);
+        setCameraError('Akses kamera browser memerlukan koneksi HTTPS. Silakan gunakan tombol "Kamera HP" atau "Pilih Foto dari Galeri".');
+      }
+      return;
+    }
+
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+      if (mountedRef.current && reqId === cameraRequestIdRef.current) {
+        setCameraActive(false);
+        setCameraLoading(false);
+        setCameraError('Kamera langsung browser tidak didukung pada peramban ini. Gunakan tombol "Kamera HP" atau "Pilih Foto dari Galeri".');
+      }
+      return;
+    }
+
+    let lastError: unknown = null;
+    let stream: MediaStream | null = null;
+
+    const tryGetStream = async (constraints: MediaStreamConstraints): Promise<MediaStream | null> => {
+      try {
+        return await navigator.mediaDevices.getUserMedia(constraints);
+      } catch (err) {
+        lastError = err;
+        return null;
+      }
+    };
+
+    try {
+      // Attempt 1: Preferred facing mode + HD ideal dimensions
+      stream = await tryGetStream({
+        video: { facingMode: { ideal: targetFacing }, width: { ideal: 1280 }, height: { ideal: 720 } },
+        audio: false
+      });
+
+      // Attempt 2: Simpler facingMode constraint (some Android devices reject ideal dimensions)
+      if (!stream && reqId === cameraRequestIdRef.current) {
+        stream = await tryGetStream({
+          video: { facingMode: targetFacing },
+          audio: false
+        });
+      }
+
+      // Attempt 3: Enumerate concrete camera devices and pick matching front/rear lens
+      if (!stream && reqId === cameraRequestIdRef.current && navigator.mediaDevices.enumerateDevices) {
+        try {
+          const devices = await navigator.mediaDevices.enumerateDevices();
+          const videoInputs = devices.filter((d) => d.kind === 'videoinput' && d.deviceId);
+          if (videoInputs.length > 0) {
+            const frontPattern = /front|depan|user|selfie|facetime|integrated|webcam/i;
+            const rearPattern = /back|rear|belakang|environment|main/i;
+            const preferredDevice =
+              targetFacing === 'user'
+                ? videoInputs.find((d) => frontPattern.test(d.label)) || videoInputs[0]
+                : videoInputs.find((d) => rearPattern.test(d.label)) || videoInputs[videoInputs.length - 1];
+
+            if (preferredDevice) {
+              stream = await tryGetStream({
+                video: { deviceId: { exact: preferredDevice.deviceId } },
+                audio: false
+              });
+            }
+
+            if (!stream) {
+              for (const dev of videoInputs) {
+                if (reqId !== cameraRequestIdRef.current) break;
+                stream = await tryGetStream({
+                  video: { deviceId: { exact: dev.deviceId } },
+                  audio: false
+                });
+                if (stream) break;
+              }
+            }
+          }
+        } catch {
+          // ignore enumerateDevices failure
+        }
+      }
+
+      // Attempt 4: Bare generic video: true
+      if (!stream && reqId === cameraRequestIdRef.current) {
+        stream = await tryGetStream({ video: true, audio: false });
+      }
+
+      if (!stream) {
+        throw lastError || new Error('Kamera tidak tersedia');
+      }
+
+      if (!mountedRef.current || reqId !== cameraRequestIdRef.current) {
+        stream.getTracks().forEach((t) => t.stop());
+        return;
+      }
+
+      streamRef.current = stream;
+      stream.getVideoTracks().forEach((track) => {
+        track.onended = () => {
+          if (mountedRef.current && streamRef.current === stream) {
+            setCameraActive(false);
+            setCameraReady(false);
+          }
+        };
+      });
+
+      const attached = await attachStreamToVideo(stream, reqId);
+      if (!attached) {
+        if (streamRef.current === stream) {
+          stopCameraTracksOnly();
+        }
+        return;
+      }
+
+      setCameraActive(true);
+      setCameraLoading(false);
+      if (videoRef.current && videoRef.current.videoWidth > 0 && videoRef.current.readyState >= 2) {
+        setCameraReady(true);
+      }
+    } catch (err) {
+      if (!mountedRef.current || reqId !== cameraRequestIdRef.current) return;
+
+      const errName = String((err as { name?: string } | undefined)?.name || '').toLowerCase();
+      if (
+        retryCount === 0 &&
+        (errName === 'notreadableerror' || errName === 'trackstarterror' || errName === 'aborterror')
+      ) {
+        window.setTimeout(() => {
+          if (mountedRef.current && reqId === cameraRequestIdRef.current) {
+            void startCamera(targetFacing, 1);
+          }
+        }, 450);
+        return;
+      }
+
+      setCameraActive(false);
+      setCameraReady(false);
+      setCameraLoading(false);
+      setCameraError(getCameraErrorMessage(err));
+    }
+  };
+
+  const toggleCameraFacing = () => {
+    const nextFacing: 'user' | 'environment' = cameraFacingMode === 'user' ? 'environment' : 'user';
+    setCameraFacingMode(nextFacing);
+    void startCamera(nextFacing);
+  };
+
+  const handlePhotoFileUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    if (!file.type.startsWith('image/')) {
+      setSelfieFeedback('File yang dipilih harus berupa gambar (JPG/PNG/WEBP).');
+      return;
+    }
+
+    const reader = new FileReader();
+    reader.onload = () => {
+      const result = typeof reader.result === 'string' ? reader.result : '';
+      if (!result) return;
+      const img = new Image();
+      img.onload = () => {
+        const canvas = canvasRef.current || document.createElement('canvas');
+        const maxDim = 480;
+        const scale = Math.min(1, maxDim / Math.max(img.width || maxDim, img.height || maxDim));
+        canvas.width = Math.max(1, Math.round((img.width || maxDim) * scale));
+        canvas.height = Math.max(1, Math.round((img.height || maxDim) * scale));
+        const ctx = canvas.getContext('2d');
+        if (ctx) {
+          ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+          ctx.fillStyle = 'rgba(0, 0, 0, 0.52)';
+          ctx.fillRect(10, canvas.height - 32, canvas.width - 20, 22);
+          ctx.fillStyle = '#ffffff';
+          ctx.font = 'bold 11px sans-serif';
+          ctx.fillText(`TK AL MISHBAH | ${new Date().toLocaleString('id-ID')}`, 16, canvas.height - 17);
+          setCapturedPhoto(canvas.toDataURL('image/jpeg', 0.75));
+          setSelfieFeedback(null);
+        } else {
+          setCapturedPhoto(result);
+          setSelfieFeedback(null);
+        }
+      };
+      img.onerror = () => {
+        setCapturedPhoto(result);
+        setSelfieFeedback(null);
+      };
+      img.src = result;
+    };
+    reader.readAsDataURL(file);
   };
 
   useEffect(() => {
     if (activeSubTab === 'attendance') {
       requestLocation();
-      startCamera();
+      const startTimer = window.setTimeout(() => {
+        void startCamera();
+      }, 120);
+      return () => {
+        window.clearTimeout(startTimer);
+        stopCamera();
+      };
     } else {
       stopCamera();
     }
@@ -253,33 +854,65 @@ export const TeacherSelfieAttendance: React.FC = () => {
     };
   }, [activeSubTab]);
 
-  const takeSnapshot = () => {
-    if (videoRef.current && canvasRef.current) {
-      const video = videoRef.current;
-      const canvas = canvasRef.current;
-      const srcW = video.videoWidth || 480;
-      const srcH = video.videoHeight || 360;
-      const maxDim = 480;
-      const scale = Math.min(1, maxDim / Math.max(srcW, srcH));
-      canvas.width = Math.max(1, Math.round(srcW * scale));
-      canvas.height = Math.max(1, Math.round(srcH * scale));
-      const ctx = canvas.getContext('2d');
-      if (ctx) {
-        ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
-        // Add watermark timestamp
-        ctx.fillStyle = 'rgba(0, 0, 0, 0.5)';
-        ctx.fillRect(10, canvas.height - 32, canvas.width - 20, 22);
-        ctx.fillStyle = '#ffffff';
-        ctx.font = 'bold 11px sans-serif';
-        ctx.fillText(`TK AL MISHBAH | ${new Date().toLocaleString('id-ID')}`, 16, canvas.height - 17);
-
-        const dataUrl = canvas.toDataURL('image/jpeg', 0.72);
-        setCapturedPhoto(dataUrl);
+  const handleRetakePhoto = () => {
+    setCapturedPhoto(null);
+    setSelfieFeedback(null);
+    const hasLiveTrack =
+      Boolean(streamRef.current?.getVideoTracks().some((t) => t.readyState === 'live'));
+    if (!hasLiveTrack || !cameraActive) {
+      void startCamera();
+    } else if (videoRef.current) {
+      if (videoRef.current.srcObject !== streamRef.current) {
+        videoRef.current.srcObject = streamRef.current;
       }
+      void videoRef.current.play().catch(() => {});
+    }
+  };
+
+  const takeSnapshot = () => {
+    const video = videoRef.current;
+    const canvas = canvasRef.current;
+    if (!video || !canvas) {
+      setSelfieFeedback('Kamera belum siap. Tekan "Coba Hidupkan Kamera" atau gunakan tombol "Kamera HP".');
+      return;
+    }
+
+    if (video.readyState < 2 || video.videoWidth === 0 || video.videoHeight === 0) {
+      setSelfieFeedback('Gambar kamera masih dimuat, tunggu 1 detik lalu tekan Ambil Foto lagi atau gunakan "Kamera HP".');
+      return;
+    }
+
+    const srcW = video.videoWidth;
+    const srcH = video.videoHeight;
+    const maxDim = 480;
+    const scale = Math.min(1, maxDim / Math.max(srcW, srcH));
+    canvas.width = Math.max(1, Math.round(srcW * scale));
+    canvas.height = Math.max(1, Math.round(srcH * scale));
+    const ctx = canvas.getContext('2d');
+    if (ctx) {
+      ctx.save();
+      if (cameraFacingMode === 'user') {
+        ctx.translate(canvas.width, 0);
+        ctx.scale(-1, 1);
+      }
+      ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+      ctx.restore();
+
+      // Add watermark timestamp
+      ctx.fillStyle = 'rgba(0, 0, 0, 0.5)';
+      ctx.fillRect(10, canvas.height - 32, canvas.width - 20, 22);
+      ctx.fillStyle = '#ffffff';
+      ctx.font = 'bold 11px sans-serif';
+      ctx.fillText(`TK AL MISHBAH | ${new Date().toLocaleString('id-ID')}`, 16, canvas.height - 17);
+
+      const dataUrl = canvas.toDataURL('image/jpeg', 0.72);
+      setCapturedPhoto(dataUrl);
+      setSelfieFeedback(null);
     }
   };
 
   const useFallbackSelfie = () => {
+    setSelfieFeedback(null);
     if (selectedPersonType === 'teacher') {
       const currentTeacher = teachers.find((t) => t.id === selectedPersonId) || teachers[0];
       setCapturedPhoto(currentTeacher?.photoUrl || 'https://images.unsplash.com/photo-1544005313-94ddf0286df2?auto=format&fit=crop&w=400&q=80');
@@ -291,7 +924,7 @@ export const TeacherSelfieAttendance: React.FC = () => {
 
   const handlePresensiSubmit = () => {
     if (!capturedPhoto) {
-      setSelfieFeedback('Silakan ambil foto selfie presensi terlebih dahulu.');
+      setSelfieFeedback('Silakan ambil atau pilih foto bukti presensi terlebih dahulu.');
       return;
     }
 
@@ -446,21 +1079,21 @@ export const TeacherSelfieAttendance: React.FC = () => {
   return (
     <div className="space-y-6">
       {/* Title & Banner */}
-      <div className="bg-gradient-to-r from-emerald-800 via-teal-800 to-slate-900 rounded-3xl p-6 text-white shadow-lg flex flex-col md:flex-row justify-between items-start md:items-center gap-4">
+      <div className="bg-gradient-to-r from-emerald-600 via-emerald-600 to-teal-600 rounded-3xl p-6 text-white shadow-lg border border-emerald-400/40 flex flex-col md:flex-row justify-between items-start md:items-center gap-4">
         <div>
           <div className="flex items-center gap-2 mb-1">
-            <span className="p-1.5 bg-emerald-700/80 rounded-lg text-emerald-200">
+            <span className="p-1.5 bg-white/15 rounded-lg text-amber-200">
               <Camera className="w-5 h-5" />
             </span>
-            <span className="text-xs uppercase font-bold tracking-wider text-emerald-200">
+            <span className="text-xs uppercase font-bold tracking-wider text-emerald-50">
               Presensi Digital & Perizinan Pendidik / Tenaga Kependidikan
             </span>
           </div>
           <h2 className="text-xl sm:text-2xl font-extrabold">
             Presensi & Perizinan Guru / Karyawan (ACC Kepala Sekolah)
           </h2>
-          <p className="text-xs sm:text-sm text-emerald-100 max-w-xl mt-1">
-            Mencakup presensi selfie dengan validasi GPS geofencing (150m), pemilihan tugas & jabatan resmi, serta pengajuan izin sakit/cuti yang wajib disetujui (ACC) oleh Kepala Sekolah.
+          <p className="text-xs sm:text-sm text-emerald-50 max-w-xl mt-1">
+            Mencakup presensi foto (bebas foto apa saja: wajah, suasana kelas, atau kegiatan sekolah) dengan validasi GPS geofencing (150m), pemilihan tugas &amp; jabatan resmi, serta pengajuan izin sakit/cuti yang wajib disetujui (ACC) oleh Kepala Sekolah.
           </p>
         </div>
 
@@ -478,6 +1111,17 @@ export const TeacherSelfieAttendance: React.FC = () => {
             <span>Presensi Masuk / Keluar</span>
           </button>
           <button
+            onClick={() => setActiveSubTab('gallery')}
+            className={`px-3.5 py-2 rounded-xl text-xs font-bold transition-all flex items-center gap-2 cursor-pointer ${
+              activeSubTab === 'gallery'
+                ? 'bg-white text-emerald-950 font-extrabold shadow-md'
+                : 'text-emerald-100 hover:bg-white/10'
+            }`}
+          >
+            <ImageIcon className="w-4 h-4" />
+            <span>Foto Selfie ({totalSelfieRecordsCount})</span>
+          </button>
+          <button
             onClick={() => setActiveSubTab('recap')}
             className={`px-3.5 py-2 rounded-xl text-xs font-bold transition-all flex items-center gap-2 cursor-pointer ${
               activeSubTab === 'recap'
@@ -486,7 +1130,7 @@ export const TeacherSelfieAttendance: React.FC = () => {
             }`}
           >
             <BarChart3 className="w-4 h-4" />
-            <span>Data Harian & Bulanan</span>
+            <span>Data Harian &amp; Bulanan</span>
           </button>
           <button
             onClick={() => setActiveSubTab('leaves')}
@@ -526,7 +1170,7 @@ export const TeacherSelfieAttendance: React.FC = () => {
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 mb-3">
               <h3 className="font-bold text-slate-800 flex items-center gap-2">
                 <UserCheck className="w-5 h-5 text-emerald-600" />
-                Perekaman Presensi Selfie Guru &amp; Karyawan
+                Perekaman Foto Presensi Guru &amp; Karyawan
               </h3>
 
               {/* Selector for Person (Guru & Karyawan) */}
@@ -632,52 +1276,125 @@ export const TeacherSelfieAttendance: React.FC = () => {
 
             {/* Camera Viewfinder */}
             <div className="relative aspect-4/3 bg-slate-900 rounded-2xl overflow-hidden border-2 border-emerald-500/50 shadow-inner flex items-center justify-center">
+              <canvas ref={canvasRef} className="hidden" />
+              <input
+                ref={photoFileInputRef}
+                type="file"
+                accept="image/*"
+                onChange={handlePhotoFileUpload}
+                className="hidden"
+              />
+              <input
+                ref={nativeCameraInputRef}
+                type="file"
+                accept="image/*"
+                capture={cameraFacingMode === 'user' ? 'user' : 'environment'}
+                onChange={handlePhotoFileUpload}
+                className="hidden"
+              />
+
+              {/* Live video stays mounted so Android/iOS browsers never stall playback on display:none */}
+              <video
+                ref={videoRef}
+                autoPlay
+                playsInline
+                muted
+                onLoadedMetadata={() => {
+                  if (videoRef.current && videoRef.current.videoWidth > 0) {
+                    setCameraReady(true);
+                  }
+                }}
+                onCanPlay={() => {
+                  if (videoRef.current && videoRef.current.videoWidth > 0) {
+                    setCameraReady(true);
+                  }
+                }}
+                onPlaying={() => {
+                  setCameraActive(true);
+                  setCameraLoading(false);
+                  if (videoRef.current && videoRef.current.videoWidth > 0) {
+                    setCameraReady(true);
+                  }
+                }}
+                className={`w-full h-full object-cover transition-opacity duration-200 ${
+                  cameraFacingMode === 'user' ? '-scale-x-100' : ''
+                } ${cameraActive && !capturedPhoto ? 'opacity-100' : 'opacity-0 pointer-events-none'}`}
+              />
+
               {capturedPhoto ? (
                 <img
                   src={capturedPhoto}
-                  alt="Captured Selfie"
-                  className="w-full h-full object-cover"
+                  alt="Foto Presensi Terambil"
+                  className="absolute inset-0 z-20 w-full h-full object-cover"
                 />
               ) : (
                 <>
-                  <video
-                    ref={videoRef}
-                    autoPlay
-                    playsInline
-                    muted
-                    className={`w-full h-full object-cover ${cameraActive ? 'block' : 'hidden'}`}
-                  />
-                  <canvas ref={canvasRef} className="hidden" />
-
-                  {/* Fallback graphic if camera inactive or blocked */}
+                  {/* Fallback graphic if camera inactive, connecting, or blocked */}
                   {!cameraActive && (
-                    <div className="text-center p-6 text-slate-400">
-                      <Camera className="w-12 h-12 mx-auto mb-2 opacity-50" />
-                      <p className="text-xs mb-3">
-                        {cameraError || 'Kamera sedang disiapkan... Pastikan izin kamera aktif.'}
+                    <div className="absolute inset-0 z-10 flex flex-col items-center justify-center text-center p-5 text-slate-300 bg-slate-900/95">
+                      {cameraLoading ? (
+                        <RefreshCw className="w-10 h-10 mx-auto mb-2.5 text-emerald-400 animate-spin" />
+                      ) : (
+                        <Camera className="w-11 h-11 mx-auto mb-2 text-slate-400 opacity-75" />
+                      )}
+                      <p className="text-xs mb-3.5 max-w-sm mx-auto leading-relaxed">
+                        {cameraLoading
+                          ? 'Menghubungkan kamera perangkat... Jika muncul permintaan izin kamera, silakan pilih Izinkan.'
+                          : cameraError || 'Kamera siap diaktifkan. Bebas memotret atau mengunggah foto apa saja.'}
                       </p>
-                      <button
-                        onClick={startCamera}
-                        className="px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-semibold"
-                      >
-                        Coba Hidupkan Kamera
-                      </button>
-                    </div>
-                  )}
-
-                  {/* Viewfinder Overlay Guides */}
-                  {cameraActive && (
-                    <div className="absolute inset-0 pointer-events-none border-2 border-dashed border-emerald-400/40 m-6 rounded-2xl flex items-center justify-center">
-                      <div className="w-48 h-48 border-2 border-emerald-400/60 rounded-full flex items-center justify-center">
-                        <span className="text-[10px] text-emerald-200 bg-black/40 px-2 py-0.5 rounded-full">
-                          Posisikan Wajah di Lingkaran
-                        </span>
+                      <div className="flex flex-wrap items-center justify-center gap-2">
+                        <button
+                          type="button"
+                          disabled={cameraLoading}
+                          onClick={() => void startCamera()}
+                          className="px-3.5 py-2 bg-emerald-600 hover:bg-emerald-700 disabled:opacity-60 text-white rounded-xl text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+                        >
+                          <Camera className="w-3.5 h-3.5" />
+                          <span>{cameraLoading ? 'Menghubungkan...' : 'Coba Hidupkan Kamera'}</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => nativeCameraInputRef.current?.click()}
+                          className="px-3.5 py-2 bg-amber-400 hover:bg-amber-300 text-slate-950 rounded-xl text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
+                          title="Buka aplikasi kamera HP langsung (cocok jika kamera browser terblokir)"
+                        >
+                          <Smartphone className="w-3.5 h-3.5" />
+                          <span>Kamera HP</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => photoFileInputRef.current?.click()}
+                          className="px-3.5 py-2 bg-white/15 hover:bg-white/25 text-white rounded-xl text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+                        >
+                          <ImagePlus className="w-3.5 h-3.5" />
+                          <span>Pilih Foto dari Galeri</span>
+                        </button>
                       </div>
                     </div>
                   )}
 
+                  {/* Flexible Photo Guide (no face-only circle restriction) */}
+                  {cameraActive && (
+                    <div className="absolute inset-0 z-10 pointer-events-none border border-dashed border-emerald-300/40 m-4 rounded-xl flex items-start justify-between p-2.5">
+                      <span className="text-[10px] text-emerald-100 bg-black/50 backdrop-blur-xs px-2.5 py-1 rounded-lg font-medium">
+                        {cameraReady
+                          ? 'Bebas foto apa saja (tidak harus wajah)'
+                          : 'Memuat tampilan kamera...'}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={toggleCameraFacing}
+                        className="pointer-events-auto px-2.5 py-1 bg-black/60 hover:bg-black/80 text-white rounded-lg text-[10px] font-bold inline-flex items-center gap-1 transition-colors cursor-pointer"
+                        title="Ganti antara kamera depan dan belakang"
+                      >
+                        <SwitchCamera className="w-3.5 h-3.5 text-emerald-300" />
+                        <span>{cameraFacingMode === 'user' ? 'Kamera Depan' : 'Kamera Belakang'}</span>
+                      </button>
+                    </div>
+                  )}
+
                   {/* Watermark in Preview */}
-                  <div className="absolute bottom-2 left-2 right-2 bg-black/60 backdrop-blur-xs text-white px-3 py-1.5 rounded-xl flex items-center justify-between text-[10px]">
+                  <div className="absolute bottom-2 left-2 right-2 z-10 bg-black/60 backdrop-blur-xs text-white px-3 py-1.5 rounded-xl flex items-center justify-between text-[10px]">
                     <span className="font-bold flex items-center gap-1">
                       <ShieldCheck className="w-3.5 h-3.5 text-emerald-400" />
                       GPS Terverifikasi (Radius TK Al Mishbah)
@@ -697,31 +1414,81 @@ export const TeacherSelfieAttendance: React.FC = () => {
 
             {/* Camera Controls */}
             <div className="mt-4 flex flex-wrap items-center justify-between gap-3">
-              <div className="flex items-center gap-2">
+              <div className="flex flex-wrap items-center gap-2">
                 {!capturedPhoto ? (
                   <>
                     <button
+                      type="button"
                       onClick={takeSnapshot}
                       disabled={!cameraActive}
-                      className="px-5 py-2.5 bg-emerald-600 hover:bg-emerald-700 disabled:bg-slate-300 text-white font-bold text-xs rounded-xl shadow-md transition-all flex items-center gap-2 cursor-pointer"
+                      className="px-4 py-2.5 bg-emerald-600 hover:bg-emerald-700 disabled:bg-slate-300 disabled:cursor-not-allowed text-white font-bold text-xs rounded-xl shadow-md transition-all flex items-center gap-2 cursor-pointer"
                     >
-                      <Camera className="w-4 h-4" /> Ambil Foto Selfie
+                      <Camera className="w-4 h-4" /> Ambil Foto
+                    </button>
+                    {cameraActive && (
+                      <button
+                        type="button"
+                        onClick={toggleCameraFacing}
+                        className="px-3 py-2.5 bg-slate-100 hover:bg-slate-200 text-slate-700 font-semibold text-xs rounded-xl transition-all inline-flex items-center gap-1.5 cursor-pointer"
+                        title="Pindah kamera depan atau belakang"
+                      >
+                        <SwitchCamera className="w-4 h-4 text-emerald-700" />
+                        <span>Ganti Kamera</span>
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => nativeCameraInputRef.current?.click()}
+                      className="px-3.5 py-2.5 bg-amber-50 hover:bg-amber-100 text-amber-900 border border-amber-300 font-semibold text-xs rounded-xl transition-all inline-flex items-center gap-1.5 cursor-pointer"
+                      title="Buka kamera bawaan HP untuk memotret langsung"
+                    >
+                      <Smartphone className="w-4 h-4 text-amber-700" />
+                      <span>Kamera HP</span>
                     </button>
                     <button
+                      type="button"
+                      onClick={() => photoFileInputRef.current?.click()}
+                      className="px-3.5 py-2.5 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-200 font-semibold text-xs rounded-xl transition-all inline-flex items-center gap-1.5 cursor-pointer"
+                      title="Pilih atau ambil foto apa saja dari perangkat/galeri"
+                    >
+                      <ImagePlus className="w-4 h-4" />
+                      <span>Pilih Foto / Galeri</span>
+                    </button>
+                    <button
+                      type="button"
                       onClick={useFallbackSelfie}
-                      className="px-3.5 py-2.5 bg-slate-100 hover:bg-slate-200 text-slate-700 font-semibold text-xs rounded-xl transition-all"
+                      className="px-3.5 py-2.5 bg-slate-100 hover:bg-slate-200 text-slate-700 font-semibold text-xs rounded-xl transition-all cursor-pointer"
                       title="Gunakan simulasi foto profil pegawai"
                     >
-                      Simulasi Selfie
+                      Simulasi Foto
                     </button>
                   </>
                 ) : (
-                  <button
-                    onClick={() => setCapturedPhoto(null)}
-                    className="px-4 py-2.5 bg-slate-100 hover:bg-slate-200 text-slate-700 font-semibold text-xs rounded-xl flex items-center gap-1.5 cursor-pointer"
-                  >
-                    <RefreshCw className="w-4 h-4" /> Ulangi Foto
-                  </button>
+                  <>
+                    <button
+                      type="button"
+                      onClick={handleRetakePhoto}
+                      className="px-4 py-2.5 bg-slate-100 hover:bg-slate-200 text-slate-700 font-semibold text-xs rounded-xl flex items-center gap-1.5 cursor-pointer"
+                    >
+                      <RefreshCw className="w-4 h-4" /> Ulangi Foto
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => nativeCameraInputRef.current?.click()}
+                      className="px-3.5 py-2.5 bg-amber-50 hover:bg-amber-100 text-amber-900 border border-amber-300 font-semibold text-xs rounded-xl inline-flex items-center gap-1.5 cursor-pointer"
+                    >
+                      <Smartphone className="w-4 h-4 text-amber-700" />
+                      <span>Foto Ulang Kamera HP</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => photoFileInputRef.current?.click()}
+                      className="px-3.5 py-2.5 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-200 font-semibold text-xs rounded-xl inline-flex items-center gap-1.5 cursor-pointer"
+                    >
+                      <ImagePlus className="w-4 h-4" />
+                      <span>Ganti dari Galeri</span>
+                    </button>
+                  </>
                 )}
               </div>
 
@@ -843,17 +1610,23 @@ export const TeacherSelfieAttendance: React.FC = () => {
                         key={rec.id}
                         className="p-3 rounded-2xl border border-slate-100 bg-slate-50/50 hover:bg-slate-50 flex items-center gap-3 transition-colors"
                       >
-                        <img
-                          src={rec.selfieUrl}
-                          alt={rec.teacherName}
-                          className="w-12 h-12 rounded-xl object-cover border border-emerald-300 shrink-0 bg-white"
+                        <TeacherSelfieThumbnails
+                          record={rec}
+                          personName={rec.teacherName}
+                          size="md"
+                          onPreview={(mode) =>
+                            setPreviewSelfieTarget({
+                              record: rec,
+                              initialMode: mode
+                            })
+                          }
                         />
                         <div className="flex-1 min-w-0">
                           <div className="flex items-center justify-between gap-1">
                             <h5 className="text-xs font-bold text-slate-800 truncate">
                               {rec.teacherName}
                             </h5>
-                            <div className="flex items-center gap-1.5 shrink-0 text-[10px] font-mono">
+                            <div className="flex items-center gap-1.5 shrink-0 text-[10px] font-mono tabular-nums">
                               <span className="text-emerald-700 font-semibold">
                                 Masuk: {rec.time} WIB
                               </span>
@@ -898,7 +1671,7 @@ export const TeacherSelfieAttendance: React.FC = () => {
                           ) : (
                             <div className="text-[9px] text-slate-400 mt-0.5 flex items-center gap-1">
                               <MapPin className="w-3 h-3 text-emerald-500" />
-                              <span>{rec.location?.distanceMeters}m dari gerbang</span>
+                              <span>{rec.location?.distanceMeters}m dari gerbang · Klik foto untuk perbesar</span>
                             </div>
                           )}
                         </div>
@@ -908,18 +1681,569 @@ export const TeacherSelfieAttendance: React.FC = () => {
                 )}
               </div>
 
-              <button
-                type="button"
-                onClick={() => setActiveSubTab('recap')}
-                className="mt-4 w-full py-2 px-3 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-200 rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
-              >
-                <BarChart3 className="w-4 h-4 text-emerald-600" />
-                <span>Lihat Rekap Absensi Harian & Bulanan →</span>
-              </button>
+              <div className="mt-4 grid grid-cols-1 sm:grid-cols-2 gap-2">
+                <button
+                  type="button"
+                  onClick={() => setActiveSubTab('gallery')}
+                  className="py-2 px-3 bg-emerald-700 hover:bg-emerald-800 text-white rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
+                >
+                  <ImageIcon className="w-4 h-4" />
+                  <span>Galeri Foto Selfie ({totalSelfieRecordsCount})</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setActiveSubTab('recap')}
+                  className="py-2 px-3 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-200 rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
+                >
+                  <BarChart3 className="w-4 h-4 text-emerald-600" />
+                  <span>Rekap Harian &amp; Bulanan</span>
+                </button>
+              </div>
             </div>
           </div>
         </div>
       )}
+
+      {/* ======================= TAB: GALERI FOTO HASIL SELFIE ABSENSI GURU ======================= */}
+      {activeSubTab === 'gallery' && (() => {
+        const teacherMap = new Map(teachers.map((t) => [t.id, t]));
+        const staffMap = new Map(staff.map((s) => [s.id, s]));
+        const q = gallerySearch.trim().toLowerCase();
+
+        const selfieRows = teacherAttendance
+          .filter((rec) => {
+            const hasCheckin = Boolean(rec.selfieUrl?.trim());
+            const hasCheckout = Boolean(rec.checkOutSelfieUrl?.trim());
+            if (!hasCheckin && !hasCheckout) return false;
+
+            if (galleryPhotoMode === 'checkin' && !hasCheckin) return false;
+            if (galleryPhotoMode === 'checkout' && !hasCheckout) return false;
+            if (galleryDateFilter && rec.date !== galleryDateFilter) return false;
+
+            const isStaffMember = staffMap.has(rec.teacherId);
+            if (galleryCategory === 'teacher' && isStaffMember) return false;
+            if (galleryCategory === 'staff' && !isStaffMember && teacherMap.has(rec.teacherId)) return false;
+
+            if (q) {
+              const roleStr =
+                teacherMap.get(rec.teacherId)?.assignedDuty ||
+                teacherMap.get(rec.teacherId)?.position ||
+                staffMap.get(rec.teacherId)?.position ||
+                '';
+              const hay = `${rec.teacherName} ${roleStr} ${rec.notes || ''} ${rec.checkOutNotes || ''} ${rec.date}`.toLowerCase();
+              if (!hay.includes(q)) return false;
+            }
+            return true;
+          })
+          .sort((a, b) => {
+            const cmpDate = b.date.localeCompare(a.date);
+            if (cmpDate !== 0) return cmpDate;
+            return (b.checkOutTime || b.time || '').localeCompare(a.checkOutTime || a.time || '');
+          });
+
+        const checkinPhotoTotal = selfieRows.filter((r) => Boolean(r.selfieUrl?.trim())).length;
+        const checkoutPhotoTotal = selfieRows.filter((r) => Boolean(r.checkOutSelfieUrl?.trim())).length;
+        const visibleIds = selfieRows.map((r) => r.id);
+        const visibleIdSet = new Set(visibleIds);
+        const selectedVisibleIds = selectedGalleryIds.filter((id) => visibleIdSet.has(id));
+        const allVisibleSelected =
+          visibleIds.length > 0 && selectedVisibleIds.length === visibleIds.length;
+
+        const handleToggleSelectAllVisible = () => {
+          if (allVisibleSelected) {
+            setSelectedGalleryIds((prev) => prev.filter((id) => !visibleIdSet.has(id)));
+          } else {
+            setSelectedGalleryIds((prev) => Array.from(new Set([...prev, ...visibleIds])));
+          }
+        };
+
+        return (
+          <div className="bg-white rounded-3xl p-6 shadow-xs border border-slate-200 space-y-5">
+            {/* Header & Filter Bar */}
+            <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 pb-4 border-b border-slate-100">
+              <div>
+                <h3 className="text-base sm:text-lg font-extrabold text-slate-900 flex items-center gap-2">
+                  <ImageIcon className="w-5 h-5 text-emerald-600" />
+                  <span>Galeri Foto Hasil Selfie Absensi Guru &amp; Karyawan</span>
+                </h3>
+                <p className="text-xs text-slate-500 mt-0.5 tabular-nums">
+                  Menampilkan {selfieRows.length} rekaman · {checkinPhotoTotal} foto masuk · {checkoutPhotoTotal} foto keluar
+                </p>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => setGalleryDateFilter('')}
+                  className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-colors cursor-pointer whitespace-nowrap ${
+                    galleryDateFilter === ''
+                      ? 'bg-emerald-700 text-white'
+                      : 'bg-slate-100 hover:bg-slate-200 text-slate-700'
+                  }`}
+                >
+                  Semua Tanggal
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setGalleryDateFilter(todayDateStr)}
+                  className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-colors cursor-pointer whitespace-nowrap ${
+                    galleryDateFilter === todayDateStr
+                      ? 'bg-emerald-700 text-white'
+                      : 'bg-slate-100 hover:bg-slate-200 text-slate-700'
+                  }`}
+                >
+                  Hari Ini
+                </button>
+                <div className="flex items-center gap-1.5 bg-slate-50 border border-slate-200 rounded-xl px-3 py-1.5 text-xs">
+                  <Calendar className="w-3.5 h-3.5 text-slate-400" />
+                  <input
+                    type="date"
+                    value={galleryDateFilter}
+                    onChange={(e) => setGalleryDateFilter(e.target.value)}
+                    aria-label="Filter tanggal foto selfie"
+                    className="bg-transparent font-bold text-slate-700 focus:outline-none"
+                  />
+                </div>
+              </div>
+            </div>
+
+            {galleryFeedback && (
+              <div
+                className={`p-3 rounded-2xl border text-xs font-semibold flex items-center justify-between gap-2 ${
+                  galleryFeedback.ok
+                    ? 'bg-emerald-50 border-emerald-200 text-emerald-900'
+                    : 'bg-rose-50 border-rose-200 text-rose-800'
+                }`}
+              >
+                <div className="flex items-center gap-2">
+                  {galleryFeedback.ok ? (
+                    <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+                  ) : (
+                    <AlertCircle className="w-4 h-4 text-rose-600 shrink-0" />
+                  )}
+                  <span>{galleryFeedback.text}</span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setGalleryFeedback(null)}
+                  className="p-1 text-slate-400 hover:text-slate-700 rounded-lg cursor-pointer"
+                  aria-label="Tutup notifikasi galeri selfie"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+            )}
+
+            {/* Search & Category Controls */}
+            <div className="flex flex-col md:flex-row gap-3">
+              <div className="relative flex-1 min-w-0">
+                <Search className="w-4 h-4 text-slate-400 absolute left-3 top-2.5" />
+                <input
+                  type="text"
+                  value={gallerySearch}
+                  onChange={(e) => setGallerySearch(e.target.value)}
+                  placeholder="Cari nama guru, karyawan, jabatan, atau catatan presensi..."
+                  className="w-full pl-9 pr-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs focus:outline-emerald-600 focus:bg-white"
+                />
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2">
+                <div className="flex items-center gap-1 bg-slate-100 p-1 rounded-xl">
+                  {(
+                    [
+                      { key: 'all', label: 'Semua' },
+                      { key: 'teacher', label: 'Guru' },
+                      { key: 'staff', label: 'Karyawan' }
+                    ] as const
+                  ).map((opt) => (
+                    <button
+                      key={opt.key}
+                      type="button"
+                      onClick={() => setGalleryCategory(opt.key)}
+                      className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-colors cursor-pointer whitespace-nowrap ${
+                        galleryCategory === opt.key
+                          ? 'bg-white text-emerald-900 shadow-2xs'
+                          : 'text-slate-600 hover:text-slate-900'
+                      }`}
+                    >
+                      {opt.label}
+                    </button>
+                  ))}
+                </div>
+
+                <div className="flex items-center gap-1 bg-slate-100 p-1 rounded-xl">
+                  {(
+                    [
+                      { key: 'all', label: 'Masuk & Keluar' },
+                      { key: 'checkin', label: 'Selfie Masuk' },
+                      { key: 'checkout', label: 'Selfie Keluar' }
+                    ] as const
+                  ).map((opt) => (
+                    <button
+                      key={opt.key}
+                      type="button"
+                      onClick={() => setGalleryPhotoMode(opt.key)}
+                      className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-colors cursor-pointer whitespace-nowrap ${
+                        galleryPhotoMode === opt.key
+                          ? 'bg-white text-emerald-900 shadow-2xs'
+                          : 'text-slate-600 hover:text-slate-900'
+                      }`}
+                    >
+                      {opt.label}
+                    </button>
+                  ))}
+                </div>
+
+                {canEditGallery && selfieRows.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={handleToggleSelectAllVisible}
+                    className={`px-3 py-2 rounded-xl text-xs font-bold inline-flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap shrink-0 border ${
+                      allVisibleSelected
+                        ? 'bg-emerald-700 text-white border-emerald-700'
+                        : 'bg-white hover:bg-emerald-50 text-emerald-800 border-emerald-200'
+                    }`}
+                  >
+                    {allVisibleSelected ? (
+                      <CheckSquare className="w-3.5 h-3.5" />
+                    ) : (
+                      <Square className="w-3.5 h-3.5" />
+                    )}
+                    <span>
+                      {allVisibleSelected
+                        ? `Batal Pilih Semua (${selfieRows.length})`
+                        : `Pilih Semua (${selfieRows.length})`}
+                    </span>
+                  </button>
+                )}
+              </div>
+            </div>
+
+            {canEditGallery && selectedVisibleIds.length > 0 && (
+              <div className="p-3 rounded-2xl bg-emerald-50 border border-emerald-200 flex flex-wrap items-center justify-between gap-2.5 text-xs">
+                <div className="flex items-center gap-2 font-bold text-emerald-950 tabular-nums">
+                  <CheckSquare className="w-4 h-4 text-emerald-700 shrink-0" />
+                  <span>
+                    {selectedVisibleIds.length} dari {selfieRows.length} item galeri dipilih
+                  </span>
+                </div>
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setSelectedGalleryIds([])}
+                    className="px-3 py-1.5 bg-white hover:bg-slate-100 text-slate-700 border border-slate-200 rounded-xl font-bold transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                  >
+                    Batal Pilih
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setBulkDeleteGalleryModal({
+                        recordIds: selectedVisibleIds,
+                        scope: 'photos-only'
+                      })
+                    }
+                    className="px-3 py-1.5 bg-rose-600 hover:bg-rose-700 text-white rounded-xl font-bold inline-flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                    <span>Hapus Terpilih ({selectedVisibleIds.length})</span>
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {/* Grid of Selfie Cards */}
+            {selfieRows.length === 0 ? (
+              <div className="py-12 px-4 text-center border border-dashed border-slate-200 rounded-2xl bg-slate-50/50 space-y-2">
+                <Camera className="w-10 h-10 text-slate-300 mx-auto" />
+                <p className="text-sm font-bold text-slate-700">
+                  Belum ada foto hasil selfie yang sesuai filter.
+                </p>
+                <p className="text-xs text-slate-500 max-w-md mx-auto">
+                  Silakan ubah tanggal/filter atau rekam presensi selfie masuk maupun keluar di tab Presensi Masuk / Keluar.
+                </p>
+                <div className="pt-2 flex items-center justify-center gap-2">
+                  {(galleryDateFilter || galleryCategory !== 'all' || galleryPhotoMode !== 'all' || gallerySearch) && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setGalleryDateFilter('');
+                        setGalleryCategory('all');
+                        setGalleryPhotoMode('all');
+                        setGallerySearch('');
+                      }}
+                      className="px-4 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl text-xs font-bold cursor-pointer"
+                    >
+                      Reset Filter
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => setActiveSubTab('attendance')}
+                    className="px-4 py-2 bg-emerald-700 hover:bg-emerald-800 text-white rounded-xl text-xs font-bold cursor-pointer"
+                  >
+                    Ambil Foto Selfie Sekarang
+                  </button>
+                </div>
+              </div>
+            ) : (
+              <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
+                {selfieRows.map((rec) => {
+                  const tMatch = teacherMap.get(rec.teacherId);
+                  const sMatch = staffMap.get(rec.teacherId);
+                  const categoryLabel = sMatch ? 'Karyawan' : 'Guru';
+                  const roleLabel =
+                    tMatch?.assignedDuty ||
+                    tMatch?.position ||
+                    sMatch?.position ||
+                    categoryLabel;
+
+                  const showCheckin =
+                    Boolean(rec.selfieUrl?.trim()) && galleryPhotoMode !== 'checkout';
+                  const showCheckout =
+                    Boolean(rec.checkOutSelfieUrl?.trim()) && galleryPhotoMode !== 'checkin';
+                  const hasBoth = showCheckin && showCheckout;
+                  const isSelected = selectedGalleryIds.includes(rec.id);
+
+                  return (
+                    <div
+                      key={rec.id}
+                      className={`rounded-2xl border bg-white overflow-hidden flex flex-col justify-between transition-colors ${
+                        isSelected
+                          ? 'border-emerald-500 ring-2 ring-emerald-200'
+                          : 'border-slate-200 hover:border-emerald-300'
+                      }`}
+                    >
+                      {/* Photo Header */}
+                      <div className={`relative grid ${hasBoth ? 'grid-cols-2 gap-0.5 bg-slate-900' : 'grid-cols-1 bg-slate-900'}`}>
+                        {canEditGallery && (
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              toggleGallerySelection(rec.id);
+                            }}
+                            aria-pressed={isSelected}
+                            aria-label={`${isSelected ? 'Batal pilih' : 'Pilih'} selfie ${rec.teacherName}`}
+                            className={`absolute top-2.5 left-2.5 z-10 w-7 h-7 rounded-lg border flex items-center justify-center transition-colors cursor-pointer ${
+                              isSelected
+                                ? 'bg-emerald-600 border-emerald-400 text-white shadow-sm'
+                                : 'bg-black/50 hover:bg-black/75 border-white/60 text-white'
+                            }`}
+                          >
+                            {isSelected ? (
+                              <Check className="w-4 h-4" />
+                            ) : (
+                              <Square className="w-3.5 h-3.5" />
+                            )}
+                          </button>
+                        )}
+                        {showCheckin && (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setPreviewSelfieTarget({
+                                record: rec,
+                                roleLabel,
+                                categoryLabel,
+                                initialMode: 'checkin'
+                              })
+                            }
+                            className="group relative aspect-4/3 w-full overflow-hidden bg-slate-900 text-left cursor-pointer"
+                          >
+                            {brokenGalleryPhotos[`${rec.id}-in`] ? (
+                              <div className="w-full h-full flex flex-col items-center justify-center bg-slate-800 text-slate-400 gap-1 p-3 text-center">
+                                <ImageOff className="w-6 h-6 text-slate-500" />
+                                <span className="text-[11px] font-medium">Foto masuk tidak dapat dimuat</span>
+                              </div>
+                            ) : (
+                              <img
+                                src={rec.selfieUrl}
+                                alt={`Selfie masuk ${rec.teacherName}`}
+                                referrerPolicy="no-referrer"
+                                onError={() =>
+                                  setBrokenGalleryPhotos((prev) => ({
+                                    ...prev,
+                                    [`${rec.id}-in`]: true
+                                  }))
+                                }
+                                className="w-full h-full object-cover transition-transform duration-200 group-hover:scale-105"
+                              />
+                            )}
+                            <div className="absolute inset-0 bg-gradient-to-t from-black/80 via-black/20 to-transparent" />
+                            <div className="absolute bottom-2 left-2.5 right-2.5 flex items-center justify-between gap-1 text-white text-[11px]">
+                              <span className="font-bold flex items-center gap-1">
+                                <LogIn className="w-3 h-3 text-emerald-300" />
+                                Masuk
+                              </span>
+                              <span className="font-mono tabular-nums text-[10px] text-emerald-100">
+                                {rec.time?.slice(0, 5)} WIB
+                              </span>
+                            </div>
+                          </button>
+                        )}
+
+                        {showCheckout && rec.checkOutSelfieUrl && (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setPreviewSelfieTarget({
+                                record: rec,
+                                roleLabel,
+                                categoryLabel,
+                                initialMode: 'checkout'
+                              })
+                            }
+                            className="group relative aspect-4/3 w-full overflow-hidden bg-slate-900 text-left cursor-pointer"
+                          >
+                            {brokenGalleryPhotos[`${rec.id}-out`] ? (
+                              <div className="w-full h-full flex flex-col items-center justify-center bg-slate-800 text-slate-400 gap-1 p-3 text-center">
+                                <ImageOff className="w-6 h-6 text-slate-500" />
+                                <span className="text-[11px] font-medium">Foto keluar tidak dapat dimuat</span>
+                              </div>
+                            ) : (
+                              <img
+                                src={rec.checkOutSelfieUrl}
+                                alt={`Selfie keluar ${rec.teacherName}`}
+                                referrerPolicy="no-referrer"
+                                onError={() =>
+                                  setBrokenGalleryPhotos((prev) => ({
+                                    ...prev,
+                                    [`${rec.id}-out`]: true
+                                  }))
+                                }
+                                className="w-full h-full object-cover transition-transform duration-200 group-hover:scale-105"
+                              />
+                            )}
+                            <div className="absolute inset-0 bg-gradient-to-t from-black/80 via-black/20 to-transparent" />
+                            <div className="absolute bottom-2 left-2.5 right-2.5 flex items-center justify-between gap-1 text-white text-[11px]">
+                              <span className="font-bold flex items-center gap-1">
+                                <LogOut className="w-3 h-3 text-sky-300" />
+                                Keluar
+                              </span>
+                              <span className="font-mono tabular-nums text-[10px] text-sky-100">
+                                {rec.checkOutTime?.slice(0, 5) || '-'} WIB
+                              </span>
+                            </div>
+                          </button>
+                        )}
+                      </div>
+
+                      {/* Metadata Body */}
+                      <div className="p-4 space-y-2.5">
+                        <div className="flex items-start justify-between gap-2">
+                          <div className="min-w-0">
+                            <h4 className="font-bold text-slate-900 text-sm truncate">
+                              {rec.teacherName}
+                            </h4>
+                            <div className="text-[11px] text-slate-500 flex flex-wrap items-center gap-1.5 mt-0.5">
+                              <span>{categoryLabel}</span>
+                              <span aria-hidden="true">·</span>
+                              <span className="truncate">{roleLabel}</span>
+                            </div>
+                          </div>
+                          <span className="font-mono tabular-nums text-[11px] font-bold text-slate-600 shrink-0">
+                            {rec.date}
+                          </span>
+                        </div>
+
+                        <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
+                          <span
+                            className={`font-bold inline-flex items-center gap-1 ${
+                              rec.status === 'Hadir Tepat Waktu'
+                                ? 'text-emerald-700'
+                                : rec.status === 'Terlambat'
+                                ? 'text-amber-700'
+                                : 'text-blue-700'
+                            }`}
+                          >
+                            {rec.status === 'Hadir Tepat Waktu' ? (
+                              <CheckCircle2 className="w-3.5 h-3.5" />
+                            ) : (
+                              <AlertTriangle className="w-3.5 h-3.5" />
+                            )}
+                            {rec.status}
+                          </span>
+
+                          {rec.location && (
+                            <span className="text-slate-500 inline-flex items-center gap-1 tabular-nums">
+                              <MapPin className="w-3 h-3 text-emerald-600" />
+                              {rec.location.inRadius
+                                ? `Valid (${rec.location.distanceMeters}m)`
+                                : `Luar (${rec.location.distanceMeters}m)`}
+                            </span>
+                          )}
+                        </div>
+
+                        {rec.notes && (
+                          <p className="text-[11px] text-slate-600 line-clamp-2">
+                            {rec.notes}
+                          </p>
+                        )}
+
+                        <div className="pt-2.5 border-t border-slate-100 flex flex-wrap items-center justify-between gap-2">
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setPreviewSelfieTarget({
+                                record: rec,
+                                roleLabel,
+                                categoryLabel,
+                                initialMode:
+                                  galleryPhotoMode === 'checkout' && rec.checkOutSelfieUrl
+                                    ? 'checkout'
+                                    : rec.selfieUrl
+                                    ? 'checkin'
+                                    : 'checkout'
+                              })
+                            }
+                            className="px-3 py-1.5 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-200 rounded-xl text-xs font-bold inline-flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                          >
+                            <Maximize2 className="w-3.5 h-3.5" />
+                            <span>Lihat Foto</span>
+                          </button>
+
+                          {canEditGallery && (
+                            <div className="flex items-center gap-1.5">
+                              <button
+                                type="button"
+                                onClick={() => openEditGalleryModal(rec, roleLabel, categoryLabel)}
+                                className="px-2.5 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-700 border border-slate-200 rounded-xl text-xs font-bold inline-flex items-center gap-1 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                              >
+                                <Pencil className="w-3.5 h-3.5" />
+                                <span>Edit</span>
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  openDeleteGalleryModal(
+                                    rec,
+                                    roleLabel,
+                                    categoryLabel,
+                                    galleryPhotoMode === 'checkout'
+                                      ? 'checkout'
+                                      : galleryPhotoMode === 'checkin'
+                                      ? 'checkin'
+                                      : undefined
+                                  )
+                                }
+                                className="px-2.5 py-1.5 bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 rounded-xl text-xs font-bold inline-flex items-center gap-1 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                              >
+                                <Trash2 className="w-3.5 h-3.5" />
+                                <span>Hapus</span>
+                              </button>
+                            </div>
+                          )}
+                        </div>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        );
+      })()}
 
       {/* ======================= TAB 3: REKAP ABSENSI GURU & KARYAWAN HARIAN & BULANAN ======================= */}
       {activeSubTab === 'recap' && (() => {
@@ -1071,14 +2395,16 @@ export const TeacherSelfieAttendance: React.FC = () => {
 
                 <button
                   type="button"
-                  onClick={() =>
-                    recapMode === 'daily'
+                  onClick={() => {
+                    const sigCtx = { schoolProfile, teachers, staff, halaqohGroups, users };
+                    return recapMode === 'daily'
                       ? exportDailyTeacherAttendancePDF(
                           recapDate,
                           teacherAttendance,
                           activeTeachers,
                           activeStaff,
-                          activeCategoryLabel
+                          activeCategoryLabel,
+                          sigCtx
                         )
                       : exportMonthlyTeacherAttendancePDF(
                           recapMonthLabel,
@@ -1086,9 +2412,10 @@ export const TeacherSelfieAttendance: React.FC = () => {
                           activeTeachers,
                           teacherAttendance,
                           activeStaff,
-                          activeCategoryLabel
-                        )
-                  }
+                          activeCategoryLabel,
+                          sigCtx
+                        );
+                  }}
                   className="px-3.5 py-2 bg-rose-600 hover:bg-rose-700 text-white font-bold text-xs rounded-xl shadow-xs flex items-center gap-1.5 cursor-pointer"
                 >
                   <FileText className="w-3.5 h-3.5" />
@@ -1096,14 +2423,16 @@ export const TeacherSelfieAttendance: React.FC = () => {
                 </button>
                 <button
                   type="button"
-                  onClick={() =>
-                    recapMode === 'daily'
+                  onClick={() => {
+                    const sigCtx = { schoolProfile, teachers, staff, halaqohGroups, users };
+                    return recapMode === 'daily'
                       ? exportDailyTeacherAttendanceExcel(
                           recapDate,
                           teacherAttendance,
                           activeTeachers,
                           activeStaff,
-                          activeCategoryLabel
+                          activeCategoryLabel,
+                          sigCtx
                         )
                       : exportMonthlyTeacherAttendanceExcel(
                           recapMonthLabel,
@@ -1111,9 +2440,10 @@ export const TeacherSelfieAttendance: React.FC = () => {
                           activeTeachers,
                           teacherAttendance,
                           activeStaff,
-                          activeCategoryLabel
-                        )
-                  }
+                          activeCategoryLabel,
+                          sigCtx
+                        );
+                  }}
                   className="px-3.5 py-2 bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs rounded-xl shadow-xs flex items-center gap-1.5 cursor-pointer"
                 >
                   <FileSpreadsheet className="w-3.5 h-3.5" />
@@ -1159,6 +2489,7 @@ export const TeacherSelfieAttendance: React.FC = () => {
                         <th className="py-3 px-4">Pegawai</th>
                         <th className="py-3 px-4">Kategori</th>
                         <th className="py-3 px-4">Jabatan / Unit</th>
+                        <th className="py-3 px-4">Foto Selfie</th>
                         <th className="py-3 px-4">Jam Masuk</th>
                         <th className="py-3 px-4">Jam Keluar</th>
                         <th className="py-3 px-4">Status</th>
@@ -1175,8 +2506,9 @@ export const TeacherSelfieAttendance: React.FC = () => {
                             <td className="py-3 px-4">
                               <div className="flex items-center gap-2.5">
                                 <img
-                                  src={rec?.selfieUrl || person.photoUrl}
+                                  src={person.photoUrl}
                                   alt={person.name}
+                                  referrerPolicy="no-referrer"
                                   className="w-8 h-8 rounded-full object-cover border border-emerald-200 shrink-0"
                                 />
                                 <div>
@@ -1201,7 +2533,23 @@ export const TeacherSelfieAttendance: React.FC = () => {
                             <td className="py-3 px-4 text-slate-700 font-medium">
                               {person.roleLabel}
                             </td>
-                            <td className="py-3 px-4 font-mono text-slate-600">
+                            <td className="py-3 px-4">
+                              <TeacherSelfieThumbnails
+                                record={rec}
+                                personName={person.name}
+                                size="sm"
+                                onPreview={(mode) =>
+                                  rec &&
+                                  setPreviewSelfieTarget({
+                                    record: rec,
+                                    roleLabel: person.roleLabel,
+                                    categoryLabel: person.category,
+                                    initialMode: mode
+                                  })
+                                }
+                              />
+                            </td>
+                            <td className="py-3 px-4 font-mono tabular-nums text-slate-600">
                               {rec ? `${rec.time} WIB` : '-'}
                             </td>
                             <td className="py-3 px-4 font-mono text-slate-600">
@@ -1715,7 +3063,7 @@ export const TeacherSelfieAttendance: React.FC = () => {
       {isApplyModalOpen && (
         <div className="fixed inset-0 z-50 overflow-y-auto bg-black/60 backdrop-blur-xs flex items-center justify-center p-4">
           <div className="bg-white rounded-3xl max-w-lg w-full shadow-2xl border border-slate-200 overflow-hidden animate-in zoom-in-95 duration-150">
-            <div className="p-5 bg-gradient-to-r from-emerald-800 to-teal-800 text-white flex items-center justify-between">
+            <div className="p-5 bg-gradient-to-r from-emerald-600 to-teal-600 text-white flex items-center justify-between">
               <div>
                 <h3 className="font-extrabold text-sm flex items-center gap-2">
                   <FileText className="w-5 h-5 text-amber-300" />
@@ -1899,7 +3247,7 @@ export const TeacherSelfieAttendance: React.FC = () => {
           <div className="bg-white rounded-3xl max-w-md w-full shadow-2xl border border-slate-200 overflow-hidden animate-in zoom-in-95 duration-150">
             <div className={`p-5 text-white flex items-center justify-between ${
               reviewModalData.action === 'approve'
-                ? 'bg-gradient-to-r from-emerald-800 to-teal-800'
+                ? 'bg-gradient-to-r from-emerald-600 to-teal-600'
                 : 'bg-gradient-to-r from-rose-800 to-red-800'
             }`}>
               <div>
@@ -2016,6 +3364,567 @@ export const TeacherSelfieAttendance: React.FC = () => {
                 alt="Dokumen Surat Dokter"
                 className="max-h-[70vh] rounded-2xl object-contain shadow-md"
               />
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* ======================= MODAL: PREVIEW FOTO SELFIE ABSENSI GURU ======================= */}
+      <TeacherSelfiePreviewModal
+        target={previewSelfieTarget}
+        onClose={() => setPreviewSelfieTarget(null)}
+        onEdit={
+          canEditGallery
+            ? (target) => {
+                setPreviewSelfieTarget(null);
+                openEditGalleryModal(
+                  target.record,
+                  target.roleLabel || 'Pendidik / Karyawan',
+                  target.categoryLabel || 'Guru'
+                );
+              }
+            : undefined
+        }
+        onDelete={
+          canEditGallery
+            ? (target, mode) => {
+                setPreviewSelfieTarget(null);
+                openDeleteGalleryModal(
+                  target.record,
+                  target.roleLabel || 'Pendidik / Karyawan',
+                  target.categoryLabel || 'Guru',
+                  mode
+                );
+              }
+            : undefined
+        }
+      />
+
+      {/* ======================= MODAL: EDIT GALERI SELFIE ======================= */}
+      {editGalleryTarget && (
+        <div
+          className="fixed inset-0 z-50 overflow-y-auto bg-slate-950/65 backdrop-blur-xs flex items-center justify-center p-4"
+          onClick={() => setEditGalleryTarget(null)}
+          role="dialog"
+          aria-modal="true"
+          aria-label="Edit Galeri Foto Selfie"
+        >
+          <div
+            className="bg-white rounded-3xl max-w-xl w-full shadow-2xl border border-slate-200 overflow-hidden"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="p-4 sm:p-5 bg-gradient-to-r from-emerald-600 to-teal-600 text-white flex items-center justify-between gap-3">
+              <div className="min-w-0">
+                <h3 className="text-sm sm:text-base font-extrabold flex items-center gap-2">
+                  <Pencil className="w-4 h-4 text-amber-300 shrink-0" />
+                  <span className="truncate">Edit Galeri Selfie &amp; Presensi</span>
+                </h3>
+                <p className="text-[11px] text-emerald-100 truncate mt-0.5">
+                  {editGalleryTarget.teacherName} · {editGalleryTarget.roleLabel} · {editGalleryTarget.date}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setEditGalleryTarget(null)}
+                className="p-1.5 text-emerald-100 hover:text-white rounded-xl hover:bg-white/10 cursor-pointer shrink-0"
+                aria-label="Tutup modal edit galeri selfie"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <form onSubmit={handleSaveEditGallery} className="p-5 space-y-4 text-xs">
+              <input
+                ref={editCheckinInputRef}
+                type="file"
+                accept="image/*"
+                onChange={(e) => handleEditGalleryPhotoUpload('checkin', e)}
+                className="hidden"
+              />
+              <input
+                ref={editCheckoutInputRef}
+                type="file"
+                accept="image/*"
+                onChange={(e) => handleEditGalleryPhotoUpload('checkout', e)}
+                className="hidden"
+              />
+
+              {editGalleryError && (
+                <div className="p-3 bg-rose-50 border border-rose-200 rounded-xl text-rose-700 font-bold flex items-center gap-2">
+                  <AlertCircle className="w-4 h-4 shrink-0" />
+                  <span>{editGalleryError}</span>
+                </div>
+              )}
+
+              {/* Photo slots */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                {/* Check-in photo */}
+                <div className="p-3 rounded-2xl border border-slate-200 bg-slate-50 space-y-2.5">
+                  <div className="flex items-center justify-between">
+                    <span className="font-bold text-slate-800 flex items-center gap-1.5">
+                      <LogIn className="w-3.5 h-3.5 text-emerald-600" />
+                      Foto Masuk
+                    </span>
+                    {editGalleryTarget.selfieUrl && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setEditGalleryTarget({ ...editGalleryTarget, selfieUrl: '' })
+                        }
+                        className="text-[11px] font-bold text-rose-600 hover:text-rose-700 cursor-pointer"
+                      >
+                        Hapus Foto
+                      </button>
+                    )}
+                  </div>
+                  <div className="aspect-4/3 rounded-xl overflow-hidden bg-slate-900 border border-slate-200 flex items-center justify-center">
+                    {editGalleryTarget.selfieUrl ? (
+                      <img
+                        src={editGalleryTarget.selfieUrl}
+                        alt="Pratinjau foto masuk"
+                        referrerPolicy="no-referrer"
+                        className="w-full h-full object-cover"
+                      />
+                    ) : (
+                      <div className="text-center text-slate-400 p-3 space-y-1">
+                        <ImageOff className="w-6 h-6 mx-auto text-slate-500" />
+                        <span className="block text-[11px]">Tidak ada foto masuk</span>
+                      </div>
+                    )}
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => editCheckinInputRef.current?.click()}
+                    className="w-full py-2 px-3 bg-white hover:bg-emerald-50 text-emerald-800 border border-emerald-200 rounded-xl font-bold inline-flex items-center justify-center gap-1.5 cursor-pointer"
+                  >
+                    <ImagePlus className="w-3.5 h-3.5" />
+                    <span>{editGalleryTarget.selfieUrl ? 'Ganti Foto Masuk' : 'Pilih Foto Masuk'}</span>
+                  </button>
+                </div>
+
+                {/* Check-out photo */}
+                <div className="p-3 rounded-2xl border border-slate-200 bg-slate-50 space-y-2.5">
+                  <div className="flex items-center justify-between">
+                    <span className="font-bold text-slate-800 flex items-center gap-1.5">
+                      <LogOut className="w-3.5 h-3.5 text-sky-600" />
+                      Foto Keluar
+                    </span>
+                    {editGalleryTarget.checkOutSelfieUrl && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setEditGalleryTarget({ ...editGalleryTarget, checkOutSelfieUrl: '' })
+                        }
+                        className="text-[11px] font-bold text-rose-600 hover:text-rose-700 cursor-pointer"
+                      >
+                        Hapus Foto
+                      </button>
+                    )}
+                  </div>
+                  <div className="aspect-4/3 rounded-xl overflow-hidden bg-slate-900 border border-slate-200 flex items-center justify-center">
+                    {editGalleryTarget.checkOutSelfieUrl ? (
+                      <img
+                        src={editGalleryTarget.checkOutSelfieUrl}
+                        alt="Pratinjau foto keluar"
+                        referrerPolicy="no-referrer"
+                        className="w-full h-full object-cover"
+                      />
+                    ) : (
+                      <div className="text-center text-slate-400 p-3 space-y-1">
+                        <ImageOff className="w-6 h-6 mx-auto text-slate-500" />
+                        <span className="block text-[11px]">Belum ada foto keluar</span>
+                      </div>
+                    )}
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => editCheckoutInputRef.current?.click()}
+                    className="w-full py-2 px-3 bg-white hover:bg-sky-50 text-sky-800 border border-sky-200 rounded-xl font-bold inline-flex items-center justify-center gap-1.5 cursor-pointer"
+                  >
+                    <ImagePlus className="w-3.5 h-3.5" />
+                    <span>
+                      {editGalleryTarget.checkOutSelfieUrl ? 'Ganti Foto Keluar' : 'Tambah Foto Keluar'}
+                    </span>
+                  </button>
+                </div>
+              </div>
+
+              {!editGalleryTarget.selfieUrl.trim() &&
+                !editGalleryTarget.checkOutSelfieUrl.trim() && (
+                  <div className="p-2.5 rounded-xl bg-amber-50 border border-amber-200 text-amber-900 text-[11px] font-medium">
+                    Kedua foto dikosongkan. Jika disimpan, item ini akan keluar dari Galeri Selfie namun catatan jam kehadiran tetap tersimpan.
+                  </div>
+                )}
+
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                <div>
+                  <label className="block font-bold text-slate-700 mb-1">Status Kehadiran</label>
+                  <select
+                    value={editGalleryTarget.status}
+                    onChange={(e) =>
+                      setEditGalleryTarget({
+                        ...editGalleryTarget,
+                        status: e.target.value as TeacherAttendanceRecord['status']
+                      })
+                    }
+                    className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl font-bold text-slate-800 focus:outline-emerald-600"
+                  >
+                    <option value="Hadir Tepat Waktu">Hadir Tepat Waktu</option>
+                    <option value="Terlambat">Terlambat</option>
+                    <option value="Izin">Izin</option>
+                    <option value="Sakit">Sakit</option>
+                    <option value="Cuti">Cuti</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="block font-bold text-slate-700 mb-1">Jam Masuk</label>
+                  <input
+                    type="time"
+                    required
+                    value={editGalleryTarget.time}
+                    onChange={(e) =>
+                      setEditGalleryTarget({ ...editGalleryTarget, time: e.target.value })
+                    }
+                    className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl font-mono tabular-nums text-slate-800 focus:outline-emerald-600"
+                  />
+                </div>
+                <div>
+                  <label className="block font-bold text-slate-700 mb-1">Jam Keluar</label>
+                  <input
+                    type="time"
+                    value={editGalleryTarget.checkOutTime}
+                    onChange={(e) =>
+                      setEditGalleryTarget({ ...editGalleryTarget, checkOutTime: e.target.value })
+                    }
+                    className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl font-mono tabular-nums text-slate-800 focus:outline-emerald-600"
+                  />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block font-bold text-slate-700 mb-1">Catatan Masuk</label>
+                  <input
+                    type="text"
+                    value={editGalleryTarget.notes}
+                    onChange={(e) =>
+                      setEditGalleryTarget({ ...editGalleryTarget, notes: e.target.value })
+                    }
+                    placeholder="Contoh: Piket pagi / mengajar kelas sentra"
+                    className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-slate-800 focus:outline-emerald-600"
+                  />
+                </div>
+                <div>
+                  <label className="block font-bold text-slate-700 mb-1">Catatan Keluar (Opsional)</label>
+                  <input
+                    type="text"
+                    value={editGalleryTarget.checkOutNotes}
+                    onChange={(e) =>
+                      setEditGalleryTarget({ ...editGalleryTarget, checkOutNotes: e.target.value })
+                    }
+                    placeholder="Contoh: Selesai piket pulang"
+                    className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-slate-800 focus:outline-emerald-600"
+                  />
+                </div>
+              </div>
+
+              <div className="pt-3 border-t border-slate-100 flex items-center justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={() => setEditGalleryTarget(null)}
+                  className="px-4 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold rounded-xl cursor-pointer"
+                >
+                  Batal
+                </button>
+                <button
+                  type="submit"
+                  className="px-4 py-2 bg-emerald-700 hover:bg-emerald-800 text-white font-bold rounded-xl inline-flex items-center gap-1.5 cursor-pointer"
+                >
+                  <Check className="w-4 h-4" />
+                  <span>Simpan Perubahan</span>
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* ======================= MODAL: HAPUS GALERI SELFIE ======================= */}
+      {deleteGalleryTarget && (() => {
+        const rec = deleteGalleryTarget.record;
+        const hasCheckin = Boolean(rec.selfieUrl?.trim());
+        const hasCheckout = Boolean(rec.checkOutSelfieUrl?.trim());
+        return (
+          <div
+            className="fixed inset-0 z-50 overflow-y-auto bg-slate-950/65 backdrop-blur-xs flex items-center justify-center p-4"
+            onClick={() => setDeleteGalleryTarget(null)}
+            role="dialog"
+            aria-modal="true"
+            aria-label="Hapus Foto Galeri Selfie"
+          >
+            <div
+              className="bg-white rounded-3xl max-w-md w-full shadow-2xl border border-slate-200 overflow-hidden"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div className="p-4 bg-rose-700 text-white flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2 min-w-0">
+                  <Trash2 className="w-4 h-4 shrink-0" />
+                  <h3 className="text-sm font-extrabold truncate">Hapus Foto Galeri Selfie</h3>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setDeleteGalleryTarget(null)}
+                  className="p-1 text-rose-100 hover:text-white rounded-lg hover:bg-white/10 cursor-pointer shrink-0"
+                  aria-label="Tutup dialog hapus galeri selfie"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+
+              <div className="p-5 space-y-4 text-xs">
+                <div className="flex items-center gap-3 p-3 rounded-2xl bg-slate-50 border border-slate-200">
+                  <TeacherSelfieThumbnails
+                    record={rec}
+                    personName={rec.teacherName}
+                    size="md"
+                    onPreview={() => {}}
+                  />
+                  <div className="min-w-0">
+                    <div className="font-bold text-slate-900 truncate">{rec.teacherName}</div>
+                    <div className="text-[11px] text-slate-500 truncate">
+                      {deleteGalleryTarget.categoryLabel} · {deleteGalleryTarget.roleLabel}
+                    </div>
+                    <div className="text-[11px] font-mono tabular-nums text-slate-600 mt-0.5">
+                      {rec.date} · {rec.status}
+                    </div>
+                  </div>
+                </div>
+
+                <div className="space-y-2">
+                  <p className="font-bold text-slate-800">Pilih bagian yang ingin dihapus:</p>
+
+                  {hasCheckin && hasCheckout && (
+                    <>
+                      <label className="flex items-start gap-2.5 p-2.5 rounded-xl border border-slate-200 hover:bg-slate-50 cursor-pointer">
+                        <input
+                          type="radio"
+                          name="deleteGalleryScope"
+                          checked={deleteGalleryTarget.deleteScope === 'checkin-only'}
+                          onChange={() =>
+                            setDeleteGalleryTarget({
+                              ...deleteGalleryTarget,
+                              deleteScope: 'checkin-only'
+                            })
+                          }
+                          className="mt-0.5 accent-rose-600"
+                        />
+                        <span>
+                          <strong className="block text-slate-900">Hapus foto selfie masuk saja</strong>
+                          <span className="text-[11px] text-slate-500">
+                            Foto keluar dan data absensi tetap disimpan.
+                          </span>
+                        </span>
+                      </label>
+
+                      <label className="flex items-start gap-2.5 p-2.5 rounded-xl border border-slate-200 hover:bg-slate-50 cursor-pointer">
+                        <input
+                          type="radio"
+                          name="deleteGalleryScope"
+                          checked={deleteGalleryTarget.deleteScope === 'checkout-only'}
+                          onChange={() =>
+                            setDeleteGalleryTarget({
+                              ...deleteGalleryTarget,
+                              deleteScope: 'checkout-only'
+                            })
+                          }
+                          className="mt-0.5 accent-rose-600"
+                        />
+                        <span>
+                          <strong className="block text-slate-900">Hapus foto selfie keluar saja</strong>
+                          <span className="text-[11px] text-slate-500">
+                            Foto masuk dan data absensi tetap disimpan.
+                          </span>
+                        </span>
+                      </label>
+                    </>
+                  )}
+
+                  <label className="flex items-start gap-2.5 p-2.5 rounded-xl border border-slate-200 hover:bg-slate-50 cursor-pointer">
+                    <input
+                      type="radio"
+                      name="deleteGalleryScope"
+                      checked={deleteGalleryTarget.deleteScope === 'photos-only'}
+                      onChange={() =>
+                        setDeleteGalleryTarget({
+                          ...deleteGalleryTarget,
+                          deleteScope: 'photos-only'
+                        })
+                      }
+                      className="mt-0.5 accent-rose-600"
+                    />
+                    <span>
+                      <strong className="block text-slate-900">
+                        {hasCheckin && hasCheckout
+                          ? 'Hapus semua foto dari galeri saja'
+                          : 'Hapus foto dari galeri saja'}
+                      </strong>
+                      <span className="text-[11px] text-slate-500">
+                        Foto dihapus dari galeri, catatan jam masuk/keluar tetap tersimpan.
+                      </span>
+                    </span>
+                  </label>
+
+                  <label className="flex items-start gap-2.5 p-2.5 rounded-xl border border-rose-200 bg-rose-50/40 hover:bg-rose-50 cursor-pointer">
+                    <input
+                      type="radio"
+                      name="deleteGalleryScope"
+                      checked={deleteGalleryTarget.deleteScope === 'full-record'}
+                      onChange={() =>
+                        setDeleteGalleryTarget({
+                          ...deleteGalleryTarget,
+                          deleteScope: 'full-record'
+                        })
+                      }
+                      className="mt-0.5 accent-rose-600"
+                    />
+                    <span>
+                      <strong className="block text-rose-800">
+                        Hapus permanen foto &amp; catatan absensi
+                      </strong>
+                      <span className="text-[11px] text-rose-700/80">
+                        Seluruh data presensi guru/karyawan pada tanggal ini akan dihapus.
+                      </span>
+                    </span>
+                  </label>
+                </div>
+
+                <div className="pt-2 border-t border-slate-100 flex items-center justify-end gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setDeleteGalleryTarget(null)}
+                    className="px-4 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold rounded-xl cursor-pointer"
+                  >
+                    Batal
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleConfirmDeleteGallery}
+                    className="px-4 py-2 bg-rose-600 hover:bg-rose-700 text-white font-bold rounded-xl inline-flex items-center gap-1.5 cursor-pointer"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                    <span>Ya, Hapus</span>
+                  </button>
+                </div>
+              </div>
+            </div>
+          </div>
+        );
+      })()}
+
+      {/* ======================= MODAL: HAPUS MASSAL GALERI SELFIE ======================= */}
+      {bulkDeleteGalleryModal && (
+        <div
+          className="fixed inset-0 z-50 overflow-y-auto bg-slate-950/65 backdrop-blur-xs flex items-center justify-center p-4"
+          onClick={() => setBulkDeleteGalleryModal(null)}
+          role="dialog"
+          aria-modal="true"
+          aria-label="Hapus Foto Galeri Selfie Terpilih"
+        >
+          <div
+            className="bg-white rounded-3xl max-w-md w-full shadow-2xl border border-slate-200 overflow-hidden"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="p-4 bg-rose-700 text-white flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2 min-w-0">
+                <Trash2 className="w-4 h-4 shrink-0" />
+                <h3 className="text-sm font-extrabold truncate">
+                  Hapus {bulkDeleteGalleryModal.recordIds.length} Item Terpilih
+                </h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => setBulkDeleteGalleryModal(null)}
+                className="p-1 text-rose-100 hover:text-white rounded-lg hover:bg-white/10 cursor-pointer shrink-0"
+                aria-label="Tutup dialog hapus massal galeri selfie"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="p-5 space-y-4 text-xs">
+              <p className="text-slate-700 leading-relaxed">
+                Anda memilih{' '}
+                <strong className="text-slate-900 tabular-nums">
+                  {bulkDeleteGalleryModal.recordIds.length} item galeri selfie
+                </strong>
+                . Pilih tindakan penghapusan yang diinginkan:
+              </p>
+
+              <div className="space-y-2">
+                <label className="flex items-start gap-2.5 p-2.5 rounded-xl border border-slate-200 hover:bg-slate-50 cursor-pointer">
+                  <input
+                    type="radio"
+                    name="bulkDeleteGalleryScope"
+                    checked={bulkDeleteGalleryModal.scope === 'photos-only'}
+                    onChange={() =>
+                      setBulkDeleteGalleryModal({
+                        ...bulkDeleteGalleryModal,
+                        scope: 'photos-only'
+                      })
+                    }
+                    className="mt-0.5 accent-rose-600"
+                  />
+                  <span>
+                    <strong className="block text-slate-900">
+                      Hapus semua foto terpilih dari galeri saja
+                    </strong>
+                    <span className="text-[11px] text-slate-500">
+                      Foto masuk &amp; keluar dihapus dari galeri, data jam absensi tetap disimpan.
+                    </span>
+                  </span>
+                </label>
+
+                <label className="flex items-start gap-2.5 p-2.5 rounded-xl border border-rose-200 bg-rose-50/40 hover:bg-rose-50 cursor-pointer">
+                  <input
+                    type="radio"
+                    name="bulkDeleteGalleryScope"
+                    checked={bulkDeleteGalleryModal.scope === 'full-record'}
+                    onChange={() =>
+                      setBulkDeleteGalleryModal({
+                        ...bulkDeleteGalleryModal,
+                        scope: 'full-record'
+                      })
+                    }
+                    className="mt-0.5 accent-rose-600"
+                  />
+                  <span>
+                    <strong className="block text-rose-800">
+                      Hapus permanen foto &amp; catatan absensi terpilih
+                    </strong>
+                    <span className="text-[11px] text-rose-700/80">
+                      Seluruh data presensi untuk item yang dipilih akan dihapus permanen.
+                    </span>
+                  </span>
+                </label>
+              </div>
+
+              <div className="pt-2 border-t border-slate-100 flex items-center justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={() => setBulkDeleteGalleryModal(null)}
+                  className="px-4 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold rounded-xl cursor-pointer"
+                >
+                  Batal
+                </button>
+                <button
+                  type="button"
+                  onClick={handleConfirmBulkDeleteGallery}
+                  className="px-4 py-2 bg-rose-600 hover:bg-rose-700 text-white font-bold rounded-xl inline-flex items-center gap-1.5 cursor-pointer"
+                >
+                  <Trash2 className="w-3.5 h-3.5" />
+                  <span>Ya, Hapus ({bulkDeleteGalleryModal.recordIds.length})</span>
+                </button>
+              </div>
             </div>
           </div>
         </div>

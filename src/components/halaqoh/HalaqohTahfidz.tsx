@@ -11,11 +11,28 @@ import {
   Flame,
   Check,
   FileText,
+  FileSpreadsheet,
   BookMarked,
-  Layers
+  Layers,
+  MessageCircle,
+  Settings2,
+  Pencil,
+  Trash2,
+  CheckSquare,
+  Square,
+  AlertTriangle
 } from 'lucide-react';
 import confetti from 'canvas-confetti';
-import { exportHalaqohReportPDF } from '../../services/pdfService';
+import { exportHalaqohReportPDF, exportMutabaahRecapPDF } from '../../services/pdfService';
+import { exportMutabaahExcel } from '../../services/excelService';
+import {
+  resolveHalaqohMentor,
+  resolveMutabaahSigners,
+  resolvePrincipalName
+} from '../../utils/reportSignatures';
+import { ShareSettingsModal } from '../common/ShareSettingsModal';
+import { WhatsAppParentShareModal } from '../common/WhatsAppParentShareModal';
+import { normalizeShareSettings } from '../../utils/whatsappShare';
 
 const IQRO_JILID_OPTIONS = [
   'Pra-Tahsin (Pengenalan Huruf)',
@@ -34,16 +51,54 @@ export const isIqroAssessment = (item: HalaqohAssessment): boolean =>
   item.category === 'Iqro' || item.type === 'Membaca Iqro' || item.type === 'Tilawati/Iqro';
 
 export const HalaqohTahfidz: React.FC = () => {
-  const { students, halaqohAssessments, addHalaqohAssessment, currentUser } = useApp();
+  const {
+    students,
+    teachers,
+    halaqohGroups,
+    schoolProfile,
+    users,
+    halaqohAssessments,
+    addHalaqohAssessment,
+    updateHalaqohAssessment,
+    deleteHalaqohAssessment,
+    deleteHalaqohAssessmentsBatch,
+    currentUser
+  } = useApp();
+
+  const principalName = useMemo(
+    () => resolvePrincipalName({ schoolProfile, teachers, users }),
+    [schoolProfile, teachers, users]
+  );
 
   // Separated view tab: Tahfidz vs Membaca Iqro vs Ringkasan 2 Lembar Per Santri
   const [activeSectionTab, setActiveSectionTab] = useState<'tahfidz' | 'iqro' | 'summary'>('tahfidz');
   const [filterStudentId, setFilterStudentId] = useState<string>('all');
+  const [shareTarget, setShareTarget] = useState<{
+    student: Student;
+    assessment?: HalaqohAssessment;
+  } | null>(null);
+  const [isShareSettingsOpen, setIsShareSettingsOpen] = useState(false);
 
-  // Form Modal State
+  const shareSettings = useMemo(
+    () => normalizeShareSettings(schoolProfile.shareSettings),
+    [schoolProfile.shareSettings]
+  );
+
+  // Form Modal State (Add / Edit)
   const [isFormOpen, setIsFormOpen] = useState(false);
+  const [editingAssessment, setEditingAssessment] = useState<HalaqohAssessment | null>(null);
   const [formCategory, setFormCategory] = useState<HalaqohCategory>('Tahfidz');
   const [selectedStudentId, setSelectedStudentId] = useState(students[0]?.id || '');
+  const [assessmentDate, setAssessmentDate] = useState(() => new Date().toISOString().split('T')[0]);
+
+  // Multi-select & Delete Confirmation Modal State
+  const [selectedAssessmentIds, setSelectedAssessmentIds] = useState<string[]>([]);
+  const [deleteConfirmTarget, setDeleteConfirmTarget] = useState<{
+    ids: string[];
+    title: string;
+    description: string;
+  } | null>(null);
+  const [actionFeedback, setActionFeedback] = useState<string | null>(null);
 
   // Tahfidz-specific fields
   const [surahOrJilid, setSurahOrJilid] = useState('Surah An-Nas (Ayat 1-6)');
@@ -94,8 +149,20 @@ export const HalaqohTahfidz: React.FC = () => {
     [relevantAssessments]
   );
 
+  const showNotice = (msg: string) => {
+    setActionFeedback(msg);
+    window.setTimeout(() => {
+      setActionFeedback((curr) => (curr === msg ? null : curr));
+    }, 3500);
+  };
+
   const openAssessmentModal = (category: HalaqohCategory) => {
+    setEditingAssessment(null);
     setFormCategory(category);
+    setSelectedStudentId(
+      filterStudentId !== 'all' ? filterStudentId : students[0]?.id || ''
+    );
+    setAssessmentDate(new Date().toISOString().split('T')[0]);
     if (category === 'Tahfidz') {
       setSurahOrJilid('Surah An-Nas (Ayat 1-6)');
       setTahfidzType('Tahfidz (Hafalan Baru)');
@@ -117,43 +184,158 @@ export const HalaqohTahfidz: React.FC = () => {
     setIsFormOpen(true);
   };
 
+  const openEditAssessmentModal = (item: HalaqohAssessment) => {
+    const isIqro = isIqroAssessment(item);
+    setEditingAssessment(item);
+    setFormCategory(isIqro ? 'Iqro' : 'Tahfidz');
+    setSelectedStudentId(item.studentId);
+    setAssessmentDate(item.date || new Date().toISOString().split('T')[0]);
+
+    if (isIqro) {
+      const parts = (item.surahOrJilid || '').split('•').map((p) => p.trim());
+      const jilidVal = item.iqroJilid || parts[0] || 'Iqro Jilid 2';
+      const pageVal = item.iqroPage || parts[1] || item.surahOrJilid || 'Halaman 1';
+      setIqroJilid(jilidVal);
+      setIqroPage(pageVal);
+    } else {
+      setSurahOrJilid(item.surahOrJilid);
+      setTahfidzType(
+        item.type === "Muroja'ah (Ulang Hafalan)"
+          ? "Muroja'ah (Ulang Hafalan)"
+          : 'Tahfidz (Hafalan Baru)'
+      );
+    }
+
+    setKelancaranScore(item.kelancaranScore);
+    setMakhorijulHurufScore(item.makhorijulHurufScore);
+    setAhkamTajwidScore(item.ahkamTajwidScore);
+    setGrade(item.grade);
+    setPassed(item.passed);
+    setTeacherNote(item.teacherNote || '');
+    setIsFormOpen(true);
+  };
+
+  const handleToggleSelectAssessment = (id: string) => {
+    setSelectedAssessmentIds((prev) =>
+      prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]
+    );
+  };
+
+  const handleSelectAllInList = (items: HalaqohAssessment[]) => {
+    const itemIds = items.map((i) => i.id);
+    const allSelected = itemIds.length > 0 && itemIds.every((id) => selectedAssessmentIds.includes(id));
+    if (allSelected) {
+      setSelectedAssessmentIds((prev) => prev.filter((id) => !itemIds.includes(id)));
+    } else {
+      setSelectedAssessmentIds((prev) => Array.from(new Set([...prev, ...itemIds])));
+    }
+  };
+
+  const requestDeleteSingle = (item: HalaqohAssessment) => {
+    const isIqro = isIqroAssessment(item);
+    const material =
+      isIqro && item.iqroJilid && item.iqroPage
+        ? `${item.iqroJilid} • ${item.iqroPage}`
+        : item.surahOrJilid;
+    setDeleteConfirmTarget({
+      ids: [item.id],
+      title: `Hapus Penilaian ${isIqro ? 'Membaca Iqro' : 'Tahfidz'}?`,
+      description: `Ananda ${item.studentName} (${item.className}) — ${material} tanggal ${item.date} akan dihapus permanen dari daftar penilaian.`
+    });
+  };
+
+  const requestDeleteSelected = (categoryLabel: 'Tahfidz' | 'Membaca Iqro', items: HalaqohAssessment[]) => {
+    const visibleIds = new Set(items.map((i) => i.id));
+    const targetIds = selectedAssessmentIds.filter((id) => visibleIds.has(id));
+    if (targetIds.length === 0) return;
+    setDeleteConfirmTarget({
+      ids: targetIds,
+      title: `Hapus ${targetIds.length} Penilaian ${categoryLabel}?`,
+      description: `Sebanyak ${targetIds.length} data penilaian ${categoryLabel} yang dipilih akan dihapus permanen.`
+    });
+  };
+
+  const handleConfirmDelete = () => {
+    if (!deleteConfirmTarget || deleteConfirmTarget.ids.length === 0) return;
+    const ids = deleteConfirmTarget.ids;
+    if (ids.length === 1) {
+      deleteHalaqohAssessment(ids[0]);
+      showNotice('Data penilaian berhasil dihapus.');
+    } else {
+      deleteHalaqohAssessmentsBatch(ids);
+      showNotice(`${ids.length} data penilaian berhasil dihapus.`);
+    }
+    setSelectedAssessmentIds((prev) => prev.filter((id) => !ids.includes(id)));
+    setDeleteConfirmTarget(null);
+  };
+
   const handleSaveAssessment = (e: React.FormEvent) => {
     e.preventDefault();
     if (!selectedStudent) return;
 
     const isIqro = formCategory === 'Iqro';
     const combinedMaterial = isIqro ? `${iqroJilid} • ${iqroPage}` : surahOrJilid;
-
-    addHalaqohAssessment({
-      studentId: selectedStudent.id,
-      studentName: selectedStudent.name,
-      className: selectedStudent.className,
-      teacherName:
-        currentUser.role === 'guru' ? currentUser.name : 'Ustadzah Fatimah Azzahra, S.Pd.I',
-      category: formCategory,
-      surahOrJilid: combinedMaterial,
-      iqroJilid: isIqro ? iqroJilid : undefined,
-      iqroPage: isIqro ? iqroPage : undefined,
-      type: isIqro ? 'Membaca Iqro' : tahfidzType,
-      kelancaranScore,
-      makhorijulHurufScore,
-      ahkamTajwidScore,
-      grade,
-      teacherNote,
-      passed
+    const { mentorName } = resolveHalaqohMentor({
+      student: selectedStudent,
+      halaqohGroups,
+      teachers,
+      fallbackTeacherName: currentUser.role === 'guru' ? currentUser.name : undefined
     });
 
-    try {
-      confetti({
-        particleCount: 60,
-        spread: 70,
-        origin: { y: 0.6 }
+    if (editingAssessment) {
+      updateHalaqohAssessment({
+        ...editingAssessment,
+        date: assessmentDate || editingAssessment.date,
+        studentId: selectedStudent.id,
+        studentName: selectedStudent.name,
+        className: selectedStudent.className,
+        teacherName: mentorName,
+        category: formCategory,
+        surahOrJilid: combinedMaterial,
+        iqroJilid: isIqro ? iqroJilid : undefined,
+        iqroPage: isIqro ? iqroPage : undefined,
+        type: isIqro ? 'Membaca Iqro' : tahfidzType,
+        kelancaranScore,
+        makhorijulHurufScore,
+        ahkamTajwidScore,
+        grade,
+        teacherNote,
+        passed
       });
-    } catch {
-      // ignore
+      showNotice(`Perubahan nilai ${formCategory} ananda ${selectedStudent.name} disimpan.`);
+    } else {
+      addHalaqohAssessment({
+        date: assessmentDate || new Date().toISOString().split('T')[0],
+        studentId: selectedStudent.id,
+        studentName: selectedStudent.name,
+        className: selectedStudent.className,
+        teacherName: mentorName,
+        category: formCategory,
+        surahOrJilid: combinedMaterial,
+        iqroJilid: isIqro ? iqroJilid : undefined,
+        iqroPage: isIqro ? iqroPage : undefined,
+        type: isIqro ? 'Membaca Iqro' : tahfidzType,
+        kelancaranScore,
+        makhorijulHurufScore,
+        ahkamTajwidScore,
+        grade,
+        teacherNote,
+        passed
+      });
+      showNotice(`Penilaian ${formCategory} baru ananda ${selectedStudent.name} berhasil ditambahkan.`);
+      try {
+        confetti({
+          particleCount: 60,
+          spread: 70,
+          origin: { y: 0.6 }
+        });
+      } catch {
+        // ignore
+      }
     }
 
     setActiveSectionTab(isIqro ? 'iqro' : 'tahfidz');
+    setEditingAssessment(null);
     setIsFormOpen(false);
   };
 
@@ -169,7 +351,68 @@ export const HalaqohTahfidz: React.FC = () => {
         ? focusedItem
         : studentHistory.find((h) => isIqroAssessment(h));
 
-    exportHalaqohReportPDF(student, studentTahfidz, studentIqro, studentHistory);
+    exportHalaqohReportPDF(student, studentTahfidz, studentIqro, studentHistory, {
+      schoolProfile,
+      halaqohGroups,
+      teachers,
+      users
+    });
+  };
+
+  const handleDownloadStudentExcel = (student: Student) => {
+    exportMutabaahExcel({
+      assessments: halaqohAssessments,
+      students,
+      focusedStudent: student,
+      signatureCtx: {
+        schoolProfile,
+        halaqohGroups,
+        teachers,
+        users
+      }
+    });
+  };
+
+  const handleDownloadRecapPDF = () => {
+    const focused =
+      isParent && myStudent
+        ? myStudent
+        : filterStudentId !== 'all'
+        ? students.find((s) => s.id === filterStudentId)
+        : undefined;
+
+    exportMutabaahRecapPDF({
+      assessments: relevantAssessments,
+      students,
+      focusedStudent: focused,
+      signatureCtx: {
+        schoolProfile,
+        halaqohGroups,
+        teachers,
+        users
+      }
+    });
+  };
+
+  const handleDownloadRecapExcel = () => {
+    const focused =
+      isParent && myStudent
+        ? myStudent
+        : filterStudentId !== 'all'
+        ? students.find((s) => s.id === filterStudentId)
+        : undefined;
+
+    exportMutabaahExcel({
+      assessments: relevantAssessments,
+      students,
+      focusedStudent: focused,
+      signatureCtx: {
+        schoolProfile,
+        halaqohGroups,
+        teachers,
+        users
+      }
+    });
   };
 
   const renderStars = (score: number, onChange?: (val: number) => void) => {
@@ -203,45 +446,71 @@ export const HalaqohTahfidz: React.FC = () => {
   return (
     <div className="space-y-6">
       {/* Banner */}
-      <div className="bg-gradient-to-r from-emerald-900 via-teal-900 to-emerald-800 rounded-3xl p-6 text-white shadow-lg flex flex-col lg:flex-row justify-between items-start lg:items-center gap-4">
+      <div className="bg-gradient-to-r from-emerald-600 via-emerald-600 to-teal-600 rounded-3xl p-6 text-white shadow-lg border border-emerald-400/40 flex flex-col lg:flex-row justify-between items-start lg:items-center gap-4">
         <div>
           <div className="flex items-center gap-2 mb-1">
-            <span className="p-1.5 bg-emerald-700/80 rounded-lg text-amber-300">
+            <span className="p-1.5 bg-white/15 rounded-lg text-amber-200">
               <BookOpen className="w-5 h-5" />
             </span>
-            <span className="text-xs uppercase font-bold tracking-wider text-amber-300">
+            <span className="text-xs uppercase font-bold tracking-wider text-amber-200">
               Halaqoh Al-Qur'an • Tahfidz &amp; Membaca Iqro Terpisah
             </span>
           </div>
           <h2 className="text-xl sm:text-2xl font-extrabold">
             Penilaian Tahfidz &amp; Membaca Iqro (Laporan 2 Lembar PDF)
           </h2>
-          <p className="text-xs sm:text-sm text-emerald-100 max-w-2xl mt-1">
+          <p className="text-xs sm:text-sm text-emerald-50 max-w-2xl mt-1">
             Penilaian <strong>Tahfidz (Hafalan)</strong> dan <strong>Membaca Iqro</strong> dicatat terpisah sesuai aspek masing-masing, lalu dicetak dalam 1 file PDF berisi <strong>2 lembar resmi</strong> (Lembar 1: Tahfidz, Lembar 2: Membaca Iqro).
           </p>
         </div>
 
-        {/* Input Assessment Buttons for Teachers */}
-        {!isParent && (
-          <div className="flex flex-wrap items-center gap-2 w-full lg:w-auto">
-            <button
-              type="button"
-              onClick={() => openAssessmentModal('Tahfidz')}
-              className="px-4 py-2.5 bg-amber-400 hover:bg-amber-300 text-slate-950 font-extrabold text-xs rounded-2xl shadow-lg transition-all flex items-center gap-1.5 cursor-pointer"
-            >
-              <Plus className="w-4 h-4" />
-              Input Nilai Tahfidz
-            </button>
-            <button
-              type="button"
-              onClick={() => openAssessmentModal('Iqro')}
-              className="px-4 py-2.5 bg-white hover:bg-emerald-50 text-emerald-950 font-extrabold text-xs rounded-2xl shadow-lg transition-all flex items-center gap-1.5 cursor-pointer"
-            >
-              <BookMarked className="w-4 h-4 text-amber-600" />
-              Input Nilai Iqro
-            </button>
-          </div>
-        )}
+        {/* Input Assessment & Recap Export Buttons */}
+        <div className="flex flex-wrap items-center gap-2 w-full lg:w-auto">
+          <button
+            type="button"
+            onClick={handleDownloadRecapPDF}
+            className="px-3.5 py-2.5 bg-rose-600 hover:bg-rose-700 text-white font-bold text-xs rounded-2xl shadow-md transition-all flex items-center gap-1.5 cursor-pointer"
+          >
+            <FileText className="w-4 h-4" />
+            Rekap Mutabaah (PDF)
+          </button>
+          <button
+            type="button"
+            onClick={handleDownloadRecapExcel}
+            className="px-3.5 py-2.5 bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-xs rounded-2xl shadow-md transition-all flex items-center gap-1.5 cursor-pointer"
+          >
+            <FileSpreadsheet className="w-4 h-4" />
+            Rekap Mutabaah (Excel)
+          </button>
+          {!isParent && (
+            <>
+              <button
+                type="button"
+                onClick={() => setIsShareSettingsOpen(true)}
+                className="px-3.5 py-2.5 bg-white/15 hover:bg-white/25 text-white border border-white/25 font-bold text-xs rounded-2xl shadow-md transition-all flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0"
+              >
+                <Settings2 className="w-4 h-4 text-amber-300" />
+                Pengaturan Share
+              </button>
+              <button
+                type="button"
+                onClick={() => openAssessmentModal('Tahfidz')}
+                className="px-4 py-2.5 bg-amber-400 hover:bg-amber-300 text-slate-950 font-extrabold text-xs rounded-2xl shadow-lg transition-all flex items-center gap-1.5 cursor-pointer"
+              >
+                <Plus className="w-4 h-4" />
+                Input Nilai Tahfidz
+              </button>
+              <button
+                type="button"
+                onClick={() => openAssessmentModal('Iqro')}
+                className="px-4 py-2.5 bg-white hover:bg-emerald-50 text-emerald-950 font-extrabold text-xs rounded-2xl shadow-lg transition-all flex items-center gap-1.5 cursor-pointer"
+              >
+                <BookMarked className="w-4 h-4 text-amber-600" />
+                Input Nilai Iqro
+              </button>
+            </>
+          )}
+        </div>
       </div>
 
       {/* Halaqoh Groups Overview Cards */}
@@ -286,13 +555,13 @@ export const HalaqohTahfidz: React.FC = () => {
           </div>
           <div>
             <span className="text-[10px] font-bold uppercase text-teal-700 tracking-wider">
-              Format Rapor Halaqoh PDF
+              Pengesahan Laporan Mutabaah Otomatis
             </span>
             <h4 className="font-bold text-slate-800 text-sm mt-0.5">
-              1 File PDF Berisi 2 Lembar
+              Guru, Pengampu Halaqoh &amp; Kepala Sekolah
             </h4>
             <p className="text-xs text-slate-500 mt-1">
-              Otomatis menggabungkan Laporan Tahfidz (Hal. 1) &amp; Laporan Membaca Iqro (Hal. 2) per santri.
+              File PDF &amp; Excel terhubung otomatis ke <strong>{principalName}</strong> (Kepala Sekolah), Guru/Wali Kelas, &amp; Pengampu tiap halaqoh.
             </p>
           </div>
         </div>
@@ -322,14 +591,24 @@ export const HalaqohTahfidz: React.FC = () => {
               </div>
             </div>
 
-            <button
-              type="button"
-              onClick={() => handleDownloadTwoPagePDF(myStudent)}
-              className="px-4 py-2.5 bg-emerald-700 hover:bg-emerald-800 text-white font-bold text-xs rounded-xl shadow-md flex items-center gap-2 cursor-pointer"
-            >
-              <Download className="w-4 h-4 text-amber-300" />
-              Unduh Rapor 2 Lembar (PDF)
-            </button>
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={() => handleDownloadTwoPagePDF(myStudent)}
+                className="px-4 py-2.5 bg-emerald-700 hover:bg-emerald-800 text-white font-bold text-xs rounded-xl shadow-md flex items-center gap-2 cursor-pointer"
+              >
+                <Download className="w-4 h-4 text-amber-300" />
+                Unduh Rapor PDF (2 Lembar)
+              </button>
+              <button
+                type="button"
+                onClick={() => handleDownloadStudentExcel(myStudent)}
+                className="px-4 py-2.5 bg-teal-700 hover:bg-teal-800 text-white font-bold text-xs rounded-xl shadow-md flex items-center gap-2 cursor-pointer"
+              >
+                <FileSpreadsheet className="w-4 h-4 text-emerald-200" />
+                Unduh Rapor Excel
+              </button>
+            </div>
           </div>
         </div>
       )}
@@ -398,8 +677,28 @@ export const HalaqohTahfidz: React.FC = () => {
           )}
         </div>
 
+        {actionFeedback && (
+          <div className="p-3 rounded-2xl bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs font-bold flex items-center justify-between gap-2">
+            <span>{actionFeedback}</span>
+            <button
+              type="button"
+              onClick={() => setActionFeedback(null)}
+              className="text-emerald-700 hover:text-emerald-950 font-black px-1 cursor-pointer"
+            >
+              ✕
+            </button>
+          </div>
+        )}
+
         {/* SECTION 1: PENILAIAN TAHFIDZ */}
-        {activeSectionTab === 'tahfidz' && (
+        {activeSectionTab === 'tahfidz' && (() => {
+          const tahfidzSelectedCount = tahfidzAssessments.filter((i) =>
+            selectedAssessmentIds.includes(i.id)
+          ).length;
+          const allTahfidzSelected =
+            tahfidzAssessments.length > 0 && tahfidzSelectedCount === tahfidzAssessments.length;
+
+          return (
           <div className="space-y-4">
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
               <div>
@@ -412,13 +711,39 @@ export const HalaqohTahfidz: React.FC = () => {
                 </p>
               </div>
               {!isParent && (
-                <button
-                  type="button"
-                  onClick={() => openAssessmentModal('Tahfidz')}
-                  className="px-3.5 py-2 bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-bold rounded-xl flex items-center gap-1.5 cursor-pointer shrink-0"
-                >
-                  <Plus className="w-3.5 h-3.5" /> Tambah Nilai Tahfidz
-                </button>
+                <div className="flex flex-wrap items-center gap-2 shrink-0">
+                  {tahfidzAssessments.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => handleSelectAllInList(tahfidzAssessments)}
+                      className="px-3 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold rounded-xl flex items-center gap-1.5 cursor-pointer"
+                    >
+                      {allTahfidzSelected ? (
+                        <CheckSquare className="w-3.5 h-3.5 text-emerald-700" />
+                      ) : (
+                        <Square className="w-3.5 h-3.5 text-slate-500" />
+                      )}
+                      {allTahfidzSelected ? 'Batal Pilih Semua' : 'Pilih Semua'}
+                    </button>
+                  )}
+                  {tahfidzSelectedCount > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => requestDeleteSelected('Tahfidz', tahfidzAssessments)}
+                      className="px-3 py-2 bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold rounded-xl flex items-center gap-1.5 cursor-pointer shadow-xs"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                      Hapus Terpilih ({tahfidzSelectedCount})
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => openAssessmentModal('Tahfidz')}
+                    className="px-3.5 py-2 bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-bold rounded-xl flex items-center gap-1.5 cursor-pointer"
+                  >
+                    <Plus className="w-3.5 h-3.5" /> Tambah Nilai Tahfidz
+                  </button>
+                </div>
               )}
             </div>
 
@@ -430,12 +755,31 @@ export const HalaqohTahfidz: React.FC = () => {
               <div className="space-y-4">
                 {tahfidzAssessments.map((item) => {
                   const student = students.find((s) => s.id === item.studentId) || students[0];
+                  const isChecked = selectedAssessmentIds.includes(item.id);
                   return (
                     <div
                       key={item.id}
-                      className="p-5 rounded-2xl border border-emerald-200/80 bg-gradient-to-br from-white to-emerald-50/30 hover:border-emerald-400 hover:shadow-md transition-all flex flex-col lg:flex-row justify-between items-start lg:items-center gap-4"
+                      className={`p-5 rounded-2xl border transition-all flex flex-col lg:flex-row justify-between items-start lg:items-center gap-4 ${
+                        isChecked
+                          ? 'border-emerald-500 bg-emerald-50/60 shadow-sm'
+                          : 'border-emerald-200/80 bg-gradient-to-br from-white to-emerald-50/30 hover:border-emerald-400 hover:shadow-md'
+                      }`}
                     >
-                      <div className="flex items-start gap-4 min-w-[270px]">
+                      <div className="flex items-start gap-3.5 min-w-[270px]">
+                        {!isParent && (
+                          <button
+                            type="button"
+                            onClick={() => handleToggleSelectAssessment(item.id)}
+                            className="mt-1 text-slate-400 hover:text-emerald-700 cursor-pointer shrink-0"
+                            title={isChecked ? 'Batalkan pilihan' : 'Pilih penilaian ini'}
+                          >
+                            {isChecked ? (
+                              <CheckSquare className="w-5 h-5 text-emerald-700" />
+                            ) : (
+                              <Square className="w-5 h-5" />
+                            )}
+                          </button>
+                        )}
                         <img
                           src={student?.photoUrl}
                           alt={item.studentName}
@@ -502,16 +846,61 @@ export const HalaqohTahfidz: React.FC = () => {
                             {item.grade}
                           </span>
                         </div>
-                        {student && (
-                          <button
-                            type="button"
-                            onClick={() => handleDownloadTwoPagePDF(student, item)}
-                            className="px-3.5 py-2 bg-emerald-700 hover:bg-emerald-800 text-white font-bold text-[11px] rounded-xl shadow-xs transition-all flex items-center gap-1.5 cursor-pointer"
-                          >
-                            <Download className="w-3.5 h-3.5 text-amber-300" />
-                            Unduh PDF (2 Lembar)
-                          </button>
-                        )}
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          {student && (
+                            <>
+                              <button
+                                type="button"
+                                onClick={() => handleDownloadTwoPagePDF(student, item)}
+                                className="px-3 py-2 bg-emerald-700 hover:bg-emerald-800 text-white font-bold text-[11px] rounded-xl shadow-xs transition-all flex items-center gap-1.5 cursor-pointer"
+                              >
+                                <Download className="w-3.5 h-3.5 text-amber-300" />
+                                PDF (2 Lembar)
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => handleDownloadStudentExcel(student)}
+                                className="px-3 py-2 bg-teal-700 hover:bg-teal-800 text-white font-bold text-[11px] rounded-xl shadow-xs transition-all flex items-center gap-1.5 cursor-pointer"
+                              >
+                                <FileSpreadsheet className="w-3.5 h-3.5 text-emerald-200" />
+                                Excel
+                              </button>
+                              {!isParent && shareSettings.enabled && (
+                                <button
+                                  type="button"
+                                  onClick={() => setShareTarget({ student, assessment: item })}
+                                  className="px-3 py-2 bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-[11px] rounded-xl shadow-xs transition-all flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0"
+                                  title="Kirim PDF Laporan Mutabaah langsung ke nomor WA orang tua"
+                                >
+                                  <MessageCircle className="w-3.5 h-3.5 text-amber-200" />
+                                  Share WA
+                                </button>
+                              )}
+                            </>
+                          )}
+                          {!isParent && (
+                            <>
+                              <button
+                                type="button"
+                                onClick={() => openEditAssessmentModal(item)}
+                                className="px-2.5 py-2 bg-amber-100 hover:bg-amber-200 text-amber-900 border border-amber-300 font-bold text-[11px] rounded-xl transition-all flex items-center gap-1 cursor-pointer"
+                                title="Edit penilaian Tahfidz ini"
+                              >
+                                <Pencil className="w-3.5 h-3.5" />
+                                Edit
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => requestDeleteSingle(item)}
+                                className="px-2.5 py-2 bg-rose-100 hover:bg-rose-200 text-rose-800 border border-rose-300 font-bold text-[11px] rounded-xl transition-all flex items-center gap-1 cursor-pointer"
+                                title="Hapus penilaian Tahfidz ini"
+                              >
+                                <Trash2 className="w-3.5 h-3.5" />
+                                Hapus
+                              </button>
+                            </>
+                          )}
+                        </div>
                       </div>
                     </div>
                   );
@@ -519,10 +908,18 @@ export const HalaqohTahfidz: React.FC = () => {
               </div>
             )}
           </div>
-        )}
+          );
+        })()}
 
         {/* SECTION 2: PENILAIAN MEMBACA IQRO */}
-        {activeSectionTab === 'iqro' && (
+        {activeSectionTab === 'iqro' && (() => {
+          const iqroSelectedCount = iqroAssessments.filter((i) =>
+            selectedAssessmentIds.includes(i.id)
+          ).length;
+          const allIqroSelected =
+            iqroAssessments.length > 0 && iqroSelectedCount === iqroAssessments.length;
+
+          return (
           <div className="space-y-4">
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
               <div>
@@ -535,13 +932,39 @@ export const HalaqohTahfidz: React.FC = () => {
                 </p>
               </div>
               {!isParent && (
-                <button
-                  type="button"
-                  onClick={() => openAssessmentModal('Iqro')}
-                  className="px-3.5 py-2 bg-amber-500 hover:bg-amber-600 text-slate-950 text-xs font-extrabold rounded-xl flex items-center gap-1.5 cursor-pointer shrink-0"
-                >
-                  <Plus className="w-3.5 h-3.5" /> Tambah Nilai Iqro
-                </button>
+                <div className="flex flex-wrap items-center gap-2 shrink-0">
+                  {iqroAssessments.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => handleSelectAllInList(iqroAssessments)}
+                      className="px-3 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold rounded-xl flex items-center gap-1.5 cursor-pointer"
+                    >
+                      {allIqroSelected ? (
+                        <CheckSquare className="w-3.5 h-3.5 text-amber-700" />
+                      ) : (
+                        <Square className="w-3.5 h-3.5 text-slate-500" />
+                      )}
+                      {allIqroSelected ? 'Batal Pilih Semua' : 'Pilih Semua'}
+                    </button>
+                  )}
+                  {iqroSelectedCount > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => requestDeleteSelected('Membaca Iqro', iqroAssessments)}
+                      className="px-3 py-2 bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold rounded-xl flex items-center gap-1.5 cursor-pointer shadow-xs"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                      Hapus Terpilih ({iqroSelectedCount})
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => openAssessmentModal('Iqro')}
+                    className="px-3.5 py-2 bg-amber-500 hover:bg-amber-600 text-slate-950 text-xs font-extrabold rounded-xl flex items-center gap-1.5 cursor-pointer"
+                  >
+                    <Plus className="w-3.5 h-3.5" /> Tambah Nilai Iqro
+                  </button>
+                </div>
               )}
             </div>
 
@@ -553,12 +976,31 @@ export const HalaqohTahfidz: React.FC = () => {
               <div className="space-y-4">
                 {iqroAssessments.map((item) => {
                   const student = students.find((s) => s.id === item.studentId) || students[0];
+                  const isChecked = selectedAssessmentIds.includes(item.id);
                   return (
                     <div
                       key={item.id}
-                      className="p-5 rounded-2xl border border-amber-200/90 bg-gradient-to-br from-white to-amber-50/40 hover:border-amber-400 hover:shadow-md transition-all flex flex-col lg:flex-row justify-between items-start lg:items-center gap-4"
+                      className={`p-5 rounded-2xl border transition-all flex flex-col lg:flex-row justify-between items-start lg:items-center gap-4 ${
+                        isChecked
+                          ? 'border-amber-500 bg-amber-50/70 shadow-sm'
+                          : 'border-amber-200/90 bg-gradient-to-br from-white to-amber-50/40 hover:border-amber-400 hover:shadow-md'
+                      }`}
                     >
-                      <div className="flex items-start gap-4 min-w-[270px]">
+                      <div className="flex items-start gap-3.5 min-w-[270px]">
+                        {!isParent && (
+                          <button
+                            type="button"
+                            onClick={() => handleToggleSelectAssessment(item.id)}
+                            className="mt-1 text-slate-400 hover:text-amber-700 cursor-pointer shrink-0"
+                            title={isChecked ? 'Batalkan pilihan' : 'Pilih penilaian ini'}
+                          >
+                            {isChecked ? (
+                              <CheckSquare className="w-5 h-5 text-amber-600" />
+                            ) : (
+                              <Square className="w-5 h-5" />
+                            )}
+                          </button>
+                        )}
                         <img
                           src={student?.photoUrl}
                           alt={item.studentName}
@@ -636,16 +1078,61 @@ export const HalaqohTahfidz: React.FC = () => {
                             {item.passed ? 'Lanjut Halaman' : 'Ulang Halaman'}
                           </span>
                         </div>
-                        {student && (
-                          <button
-                            type="button"
-                            onClick={() => handleDownloadTwoPagePDF(student, item)}
-                            className="px-3.5 py-2 bg-emerald-700 hover:bg-emerald-800 text-white font-bold text-[11px] rounded-xl shadow-xs transition-all flex items-center gap-1.5 cursor-pointer"
-                          >
-                            <Download className="w-3.5 h-3.5 text-amber-300" />
-                            Unduh PDF (2 Lembar)
-                          </button>
-                        )}
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          {student && (
+                            <>
+                              <button
+                                type="button"
+                                onClick={() => handleDownloadTwoPagePDF(student, item)}
+                                className="px-3 py-2 bg-emerald-700 hover:bg-emerald-800 text-white font-bold text-[11px] rounded-xl shadow-xs transition-all flex items-center gap-1.5 cursor-pointer"
+                              >
+                                <Download className="w-3.5 h-3.5 text-amber-300" />
+                                PDF (2 Lembar)
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => handleDownloadStudentExcel(student)}
+                                className="px-3 py-2 bg-teal-700 hover:bg-teal-800 text-white font-bold text-[11px] rounded-xl shadow-xs transition-all flex items-center gap-1.5 cursor-pointer"
+                              >
+                                <FileSpreadsheet className="w-3.5 h-3.5 text-emerald-200" />
+                                Excel
+                              </button>
+                              {!isParent && shareSettings.enabled && (
+                                <button
+                                  type="button"
+                                  onClick={() => setShareTarget({ student, assessment: item })}
+                                  className="px-3 py-2 bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-[11px] rounded-xl shadow-xs transition-all flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0"
+                                  title="Kirim PDF Laporan Mutabaah langsung ke nomor WA orang tua"
+                                >
+                                  <MessageCircle className="w-3.5 h-3.5 text-amber-200" />
+                                  Share WA
+                                </button>
+                              )}
+                            </>
+                          )}
+                          {!isParent && (
+                            <>
+                              <button
+                                type="button"
+                                onClick={() => openEditAssessmentModal(item)}
+                                className="px-2.5 py-2 bg-amber-100 hover:bg-amber-200 text-amber-900 border border-amber-300 font-bold text-[11px] rounded-xl transition-all flex items-center gap-1 cursor-pointer"
+                                title="Edit penilaian Iqro ini"
+                              >
+                                <Pencil className="w-3.5 h-3.5" />
+                                Edit
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => requestDeleteSingle(item)}
+                                className="px-2.5 py-2 bg-rose-100 hover:bg-rose-200 text-rose-800 border border-rose-300 font-bold text-[11px] rounded-xl transition-all flex items-center gap-1 cursor-pointer"
+                                title="Hapus penilaian Iqro ini"
+                              >
+                                <Trash2 className="w-3.5 h-3.5" />
+                                Hapus
+                              </button>
+                            </>
+                          )}
+                        </div>
                       </div>
                     </div>
                   );
@@ -653,7 +1140,8 @@ export const HalaqohTahfidz: React.FC = () => {
               </div>
             )}
           </div>
-        )}
+          );
+        })()}
 
         {/* SECTION 3: REKAP GABUNGAN PER SANTRI & CETAK 2 LEMBAR PDF */}
         {activeSectionTab === 'summary' && (
@@ -673,13 +1161,20 @@ export const HalaqohTahfidz: React.FC = () => {
                 const stdRecords = halaqohAssessments.filter((h) => h.studentId === std.id);
                 const latestTahfidz = stdRecords.find((h) => !isIqroAssessment(h));
                 const latestIqro = stdRecords.find((h) => isIqroAssessment(h));
+                const resolvedSigners = resolveMutabaahSigners({
+                  student: std,
+                  schoolProfile,
+                  halaqohGroups,
+                  teachers,
+                  users
+                });
 
                 return (
                   <div
                     key={std.id}
                     className="p-4 rounded-2xl border border-slate-200 bg-slate-50/70 space-y-3 flex flex-col justify-between"
                   >
-                    <div className="flex items-center justify-between gap-3">
+                    <div className="flex flex-wrap items-center justify-between gap-3">
                       <div className="flex items-center gap-3 min-w-0">
                         <img
                           src={std.photoUrl}
@@ -691,23 +1186,72 @@ export const HalaqohTahfidz: React.FC = () => {
                           <div className="text-[10px] text-slate-500 truncate">
                             {std.className} • {std.halaqohGroup}
                           </div>
+                          <div className="text-[10px] text-emerald-800 font-semibold truncate">
+                            Guru Kelas: {resolvedSigners.classTeacherName} • Pengampu: {resolvedSigners.halaqohMentorName}
+                          </div>
+                          <div className="text-[10px] text-slate-500 truncate">
+                            Kepala Sekolah: {resolvedSigners.principalName}
+                          </div>
                         </div>
                       </div>
 
-                      <button
-                        type="button"
-                        onClick={() => handleDownloadTwoPagePDF(std)}
-                        className="px-3.5 py-2 bg-emerald-700 hover:bg-emerald-800 text-white font-bold text-[11px] rounded-xl shadow-xs flex items-center gap-1.5 cursor-pointer shrink-0"
-                      >
-                        <Download className="w-3.5 h-3.5 text-amber-300" />
-                        Unduh 2 Lembar PDF
-                      </button>
+                      <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+                        <button
+                          type="button"
+                          onClick={() => handleDownloadTwoPagePDF(std)}
+                          className="px-3 py-2 bg-emerald-700 hover:bg-emerald-800 text-white font-bold text-[11px] rounded-xl shadow-xs flex items-center gap-1.5 cursor-pointer"
+                        >
+                          <Download className="w-3.5 h-3.5 text-amber-300" />
+                          PDF (2 Lembar)
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleDownloadStudentExcel(std)}
+                          className="px-3 py-2 bg-teal-700 hover:bg-teal-800 text-white font-bold text-[11px] rounded-xl shadow-xs flex items-center gap-1.5 cursor-pointer"
+                        >
+                          <FileSpreadsheet className="w-3.5 h-3.5 text-emerald-200" />
+                          Excel
+                        </button>
+                        {!isParent && shareSettings.enabled && (
+                          <button
+                            type="button"
+                            onClick={() => setShareTarget({ student: std })}
+                            className="px-3 py-2 bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-[11px] rounded-xl shadow-xs flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0"
+                            title="Share PDF Mutabaah ke WhatsApp Orang Tua"
+                          >
+                            <MessageCircle className="w-3.5 h-3.5 text-amber-200" />
+                            Share WA Ortu
+                          </button>
+                        )}
+                      </div>
                     </div>
 
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-xs">
                       <div className="p-3 rounded-xl bg-white border border-emerald-200">
-                        <div className="text-[10px] font-black text-emerald-700 uppercase">
-                          Lembar 1 • Tahfidz
+                        <div className="flex items-center justify-between gap-2">
+                          <div className="text-[10px] font-black text-emerald-700 uppercase">
+                            Lembar 1 • Tahfidz
+                          </div>
+                          {!isParent && latestTahfidz && (
+                            <div className="flex items-center gap-1">
+                              <button
+                                type="button"
+                                onClick={() => openEditAssessmentModal(latestTahfidz)}
+                                className="p-1 text-amber-700 hover:bg-amber-50 rounded-md cursor-pointer"
+                                title="Edit nilai Tahfidz terbaru"
+                              >
+                                <Pencil className="w-3 h-3" />
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => requestDeleteSingle(latestTahfidz)}
+                                className="p-1 text-rose-600 hover:bg-rose-50 rounded-md cursor-pointer"
+                                title="Hapus nilai Tahfidz terbaru"
+                              >
+                                <Trash2 className="w-3 h-3" />
+                              </button>
+                            </div>
+                          )}
                         </div>
                         {latestTahfidz ? (
                           <>
@@ -724,8 +1268,30 @@ export const HalaqohTahfidz: React.FC = () => {
                       </div>
 
                       <div className="p-3 rounded-xl bg-white border border-amber-200">
-                        <div className="text-[10px] font-black text-amber-700 uppercase">
-                          Lembar 2 • Membaca Iqro
+                        <div className="flex items-center justify-between gap-2">
+                          <div className="text-[10px] font-black text-amber-700 uppercase">
+                            Lembar 2 • Membaca Iqro
+                          </div>
+                          {!isParent && latestIqro && (
+                            <div className="flex items-center gap-1">
+                              <button
+                                type="button"
+                                onClick={() => openEditAssessmentModal(latestIqro)}
+                                className="p-1 text-amber-700 hover:bg-amber-50 rounded-md cursor-pointer"
+                                title="Edit nilai Iqro terbaru"
+                              >
+                                <Pencil className="w-3 h-3" />
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => requestDeleteSingle(latestIqro)}
+                                className="p-1 text-rose-600 hover:bg-rose-50 rounded-md cursor-pointer"
+                                title="Hapus nilai Iqro terbaru"
+                              >
+                                <Trash2 className="w-3 h-3" />
+                              </button>
+                            </div>
+                          )}
                         </div>
                         {latestIqro ? (
                           <>
@@ -755,7 +1321,7 @@ export const HalaqohTahfidz: React.FC = () => {
       {isFormOpen && (
         <div className="fixed inset-0 z-50 overflow-y-auto bg-black/60 backdrop-blur-xs flex items-center justify-center p-4">
           <div className="bg-white rounded-3xl max-w-lg w-full shadow-2xl border border-slate-200 overflow-hidden my-6 animate-in zoom-in-95 duration-150">
-            <div className="p-5 bg-gradient-to-r from-emerald-800 to-teal-800 text-white flex items-center justify-between">
+            <div className="p-5 bg-gradient-to-r from-emerald-600 to-teal-600 text-white flex items-center justify-between">
               <div>
                 <h3 className="font-bold text-base flex items-center gap-2">
                   {formCategory === 'Tahfidz' ? (
@@ -763,7 +1329,11 @@ export const HalaqohTahfidz: React.FC = () => {
                   ) : (
                     <BookMarked className="w-5 h-5 text-amber-300" />
                   )}
-                  {formCategory === 'Tahfidz'
+                  {editingAssessment
+                    ? formCategory === 'Tahfidz'
+                      ? 'Edit Penilaian Tahfidz (Hafalan Al-Qur\'an)'
+                      : 'Edit Penilaian Membaca Iqro / Tilawati'
+                    : formCategory === 'Tahfidz'
                     ? 'Form Penilaian Tahfidz (Hafalan Al-Qur\'an)'
                     : 'Form Penilaian Membaca Iqro / Tilawati'}
                 </h3>
@@ -775,7 +1345,10 @@ export const HalaqohTahfidz: React.FC = () => {
               </div>
               <button
                 type="button"
-                onClick={() => setIsFormOpen(false)}
+                onClick={() => {
+                  setEditingAssessment(null);
+                  setIsFormOpen(false);
+                }}
                 className="p-1 text-emerald-200 hover:text-white rounded-lg cursor-pointer"
               >
                 ✕
@@ -809,20 +1382,46 @@ export const HalaqohTahfidz: React.FC = () => {
                 </button>
               </div>
 
-              <div>
-                <label className="block font-bold text-slate-700 mb-1">Pilih Santri Cilik</label>
-                <select
-                  value={selectedStudentId}
-                  onChange={(e) => setSelectedStudentId(e.target.value)}
-                  className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl focus:outline-emerald-600 font-bold"
-                >
-                  {students.map((s) => (
-                    <option key={s.id} value={s.id}>
-                      {s.name} ({s.className})
-                    </option>
-                  ))}
-                </select>
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                <div className="sm:col-span-2">
+                  <label className="block font-bold text-slate-700 mb-1">Pilih Santri Cilik</label>
+                  <select
+                    value={selectedStudentId}
+                    onChange={(e) => setSelectedStudentId(e.target.value)}
+                    className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl focus:outline-emerald-600 font-bold"
+                  >
+                    {students.map((s) => (
+                      <option key={s.id} value={s.id}>
+                        {s.name} ({s.className})
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label className="block font-bold text-slate-700 mb-1">Tanggal</label>
+                  <input
+                    type="date"
+                    required
+                    value={assessmentDate}
+                    onChange={(e) => setAssessmentDate(e.target.value)}
+                    className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl focus:outline-emerald-600 font-bold"
+                  />
+                </div>
               </div>
+              {selectedStudent && (
+                <div className="text-[11px] text-emerald-800 bg-emerald-50 border border-emerald-200 rounded-lg px-2.5 py-1.5">
+                  Guru Pengampu Halaqoh ({selectedStudent.halaqohGroup}):{' '}
+                  <strong>
+                    {
+                      resolveHalaqohMentor({
+                        student: selectedStudent,
+                        halaqohGroups,
+                        teachers
+                      }).mentorName
+                    }
+                  </strong>
+                </div>
+              )}
 
               {formCategory === 'Tahfidz' ? (
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -990,7 +1589,10 @@ export const HalaqohTahfidz: React.FC = () => {
               <div className="pt-3 border-t border-slate-100 flex justify-end gap-2">
                 <button
                   type="button"
-                  onClick={() => setIsFormOpen(false)}
+                  onClick={() => {
+                    setEditingAssessment(null);
+                    setIsFormOpen(false);
+                  }}
                   className="px-4 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold rounded-xl cursor-pointer"
                 >
                   Batal
@@ -999,13 +1601,73 @@ export const HalaqohTahfidz: React.FC = () => {
                   type="submit"
                   className="px-5 py-2 bg-emerald-700 hover:bg-emerald-800 text-white font-bold rounded-xl shadow-md flex items-center gap-1.5 cursor-pointer"
                 >
-                  <Check className="w-4 h-4" /> Simpan Penilaian {formCategory}
+                  <Check className="w-4 h-4" />{' '}
+                  {editingAssessment
+                    ? `Simpan Perubahan ${formCategory}`
+                    : `Simpan Penilaian ${formCategory}`}
                 </button>
               </div>
             </form>
           </div>
         </div>
       )}
+
+      {/* DELETE CONFIRMATION MODAL */}
+      {deleteConfirmTarget && (
+        <div className="fixed inset-0 z-50 overflow-y-auto bg-black/60 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="bg-white rounded-3xl max-w-md w-full shadow-2xl border border-rose-200 overflow-hidden animate-in zoom-in-95 duration-150">
+            <div className="p-5 bg-rose-50 border-b border-rose-100 flex items-center gap-3">
+              <div className="w-10 h-10 rounded-2xl bg-rose-100 text-rose-700 flex items-center justify-center shrink-0">
+                <AlertTriangle className="w-5 h-5" />
+              </div>
+              <div>
+                <h3 className="font-bold text-slate-900 text-sm">{deleteConfirmTarget.title}</h3>
+                <p className="text-[11px] text-rose-700 font-medium">
+                  Tindakan ini tidak dapat dibatalkan
+                </p>
+              </div>
+            </div>
+            <div className="p-5 space-y-4">
+              <p className="text-xs text-slate-600 leading-relaxed">
+                {deleteConfirmTarget.description}
+              </p>
+              <div className="flex justify-end gap-2 pt-2">
+                <button
+                  type="button"
+                  onClick={() => setDeleteConfirmTarget(null)}
+                  className="px-4 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold rounded-xl cursor-pointer"
+                >
+                  Batal
+                </button>
+                <button
+                  type="button"
+                  onClick={handleConfirmDelete}
+                  className="px-4 py-2 bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold rounded-xl shadow-sm flex items-center gap-1.5 cursor-pointer"
+                >
+                  <Trash2 className="w-3.5 h-3.5" />
+                  Ya, Hapus
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+      {/* WHATSAPP SHARE MUTABAAH PDF MODAL */}
+      <WhatsAppParentShareModal
+        isOpen={Boolean(shareTarget)}
+        onClose={() => setShareTarget(null)}
+        onOpenSettings={() => setIsShareSettingsOpen(true)}
+        mode="mutabaah"
+        initialStudent={shareTarget?.student || null}
+        focusedAssessment={shareTarget?.assessment || null}
+      />
+
+      {/* SHARE SETTINGS MODAL */}
+      <ShareSettingsModal
+        isOpen={isShareSettingsOpen}
+        onClose={() => setIsShareSettingsOpen(false)}
+        contextLabel="Atur template pesan, lampiran PDF otomatis & nomor WhatsApp orang tua untuk Laporan Mutabaah."
+      />
     </div>
   );
 };

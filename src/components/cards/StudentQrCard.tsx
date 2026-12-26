@@ -3,34 +3,30 @@ import QRCode from 'qrcode';
 import { Student } from '../../types';
 import { useApp } from '../../context/AppContext';
 import { SCHOOL_ASSETS } from '../../assets/images';
-import { Sparkles, Phone, MapPin, QrCode } from 'lucide-react';
+import { MapPin, QrCode } from 'lucide-react';
 
 interface StudentQrCardProps {
   student: Student;
   orientation?: 'portrait' | 'landscape';
   displayMode?: 'qr_and_barcode' | 'qr_only' | 'barcode_only';
-  showEmergencyContact?: boolean;
 }
 
 export const StudentQrCard: React.FC<StudentQrCardProps> = ({
   student,
   orientation = 'portrait',
-  displayMode = 'qr_and_barcode',
-  showEmergencyContact = true
+  displayMode = 'qr_and_barcode'
 }) => {
   const { schoolProfile } = useApp();
   const [qrDataUrl, setQrDataUrl] = useState<string>('');
 
   useEffect(() => {
-    // Generate QR code for the student's unique ID & details
-    // We encode the clean student ID which our scanner understands directly
     const qrPayload = student.barcode || student.id;
 
     QRCode.toDataURL(qrPayload, {
       width: 200,
       margin: 1,
       color: {
-        dark: '#064e3b', // Deep emerald
+        dark: '#064e3b',
         light: '#ffffff'
       },
       errorCorrectionLevel: 'M'
@@ -39,203 +35,216 @@ export const StudentQrCard: React.FC<StudentQrCardProps> = ({
       .catch((err) => console.error('Error generating QR Code', err));
   }, [student]);
 
+  const logoSrc = schoolProfile.logoUrl || SCHOOL_ASSETS.logo;
+  const schoolName = schoolProfile.name || SCHOOL_ASSETS.schoolName;
+  const schoolAddress = schoolProfile.address || SCHOOL_ASSETS.address;
+  const schoolNpsn = schoolProfile.npsn || SCHOOL_ASSETS.npsn;
+
   if (orientation === 'landscape') {
     return (
-      <div className="w-[340px] h-[215px] rounded-2xl overflow-hidden shadow-lg border-2 border-emerald-700 bg-white relative flex flex-col justify-between print:shadow-none print:border-emerald-800 print:break-inside-avoid">
-        {/* Top Header */}
-        <div className="bg-gradient-to-r from-emerald-900 via-emerald-800 to-teal-900 p-2 text-white flex items-center justify-between">
-          <div className="flex items-center gap-2">
+      <div className="w-[360px] h-[228px] rounded-2xl overflow-hidden shadow-lg border-2 border-emerald-800 bg-gradient-to-br from-emerald-50 via-white to-green-50 relative flex flex-col justify-between print:shadow-none print:border-emerald-800 print:break-inside-avoid">
+        {/* Top Green Header */}
+        <div className="bg-gradient-to-r from-emerald-900 via-emerald-800 to-green-800 px-3 py-2 text-white flex items-center justify-between border-b-2 border-emerald-400">
+          <div className="flex items-center gap-2.5 min-w-0">
             <img
-              src={schoolProfile.logoUrl || SCHOOL_ASSETS.logo}
-              alt=""
-              className="w-8 h-8 rounded-full border border-amber-300 object-cover bg-white shrink-0"
+              src={logoSrc}
+              alt="Logo Al Mishbah"
+              className="w-9 h-9 rounded-full border-2 border-emerald-200 object-cover bg-white shrink-0 shadow-xs"
             />
-            <div>
-              <div className="text-[10px] font-black tracking-wide text-amber-300 leading-tight">
-                {schoolProfile.name}
+            <div className="min-w-0">
+              <div className="text-[10.5px] font-black tracking-wide text-white leading-tight truncate">
+                {schoolName.toUpperCase()}
               </div>
-              <div className="text-[7.5px] text-emerald-100 leading-tight">
-                KARTU IDENTITAS SANTRI (QR ID)
+              <div className="text-[7.5px] font-bold text-emerald-200 leading-tight tracking-wider">
+                KARTU TANDA IDENTITAS SISWA
               </div>
             </div>
           </div>
-          <span className="text-[7.5px] font-mono text-emerald-200 bg-white/10 px-1.5 py-0.5 rounded">
+          <span className="text-[8px] font-extrabold text-white bg-emerald-700/90 border border-emerald-300/60 px-2 py-0.5 rounded-lg shrink-0">
             {student.className}
           </span>
         </div>
 
-        {/* Body */}
-        <div className="p-2.5 flex-1 flex items-center gap-2.5">
+        {/* Body (Foto, Nama, Nomor Induk, Alamat — Tanpa Nama Orang Tua) */}
+        <div className="px-3 py-2.5 flex-1 flex items-center gap-3 min-h-0">
           <img
             src={student.photoUrl}
             alt={student.name}
-            className="w-16 h-20 rounded-xl object-cover border-2 border-emerald-600 shrink-0 shadow-xs"
+            className="w-[68px] h-[86px] rounded-xl object-cover border-2 border-emerald-700 bg-white shrink-0 shadow-sm"
           />
 
-          <div className="flex-1 min-w-0 space-y-0.5 text-left">
-            <span className="text-[8px] uppercase font-bold text-slate-400 block">
-              Nama Lengkap
-            </span>
-            <h4 className="text-[11px] font-black text-slate-800 truncate leading-tight">
-              {student.name}
-            </h4>
+          <div className="flex-1 min-w-0 space-y-1 text-left">
+            <div>
+              <span className="text-[7px] uppercase font-extrabold tracking-wider text-emerald-700 block">
+                Nama Siswa
+              </span>
+              <h4 className="text-[11.5px] font-black text-emerald-950 leading-tight line-clamp-2">
+                {student.name}
+              </h4>
+            </div>
 
-            <div className="grid grid-cols-2 gap-1 text-[8px] pt-1">
-              <div>
-                <span className="text-slate-400 block font-bold">NIS / ID:</span>
-                <span className="font-mono font-bold text-emerald-800">{student.id}</span>
-              </div>
-              <div>
-                <span className="text-slate-400 block font-bold">NISN:</span>
-                <span className="font-mono text-slate-700">{student.nisn}</span>
+            <div>
+              <span className="text-[7px] uppercase font-extrabold tracking-wider text-emerald-700 block">
+                Nomor Induk
+              </span>
+              <div className="text-[8.5px] font-mono font-bold text-slate-800 truncate">
+                {student.nisn}
               </div>
             </div>
 
-            {showEmergencyContact && (
-              <div className="text-[7.5px] text-slate-500 pt-0.5">
-                <span>Wali: <strong>{student.parentName}</strong> ({student.parentPhone})</span>
-              </div>
-            )}
+            <div>
+              <span className="text-[7px] uppercase font-extrabold tracking-wider text-emerald-700 flex items-center gap-0.5">
+                <MapPin className="w-2.5 h-2.5" /> Alamat
+              </span>
+              <p className="text-[8px] text-slate-700 leading-snug line-clamp-2">
+                {student.address || '-'}
+              </p>
+            </div>
           </div>
 
-          {/* QR Code Container */}
-          <div className="shrink-0 flex flex-col items-center justify-center p-1 bg-emerald-50/50 rounded-xl border border-emerald-200">
-            {qrDataUrl ? (
-              <img src={qrDataUrl} alt="QR Code" className="w-16 h-16 object-contain" />
+          {/* QR / Barcode Scan */}
+          <div className="shrink-0 flex flex-col items-center justify-center p-1.5 bg-white rounded-xl border border-emerald-300 shadow-2xs">
+            {displayMode !== 'barcode_only' ? (
+              qrDataUrl ? (
+                <img src={qrDataUrl} alt="QR Code" className="w-16 h-16 object-contain" />
+              ) : (
+                <div className="w-16 h-16 flex items-center justify-center text-emerald-700">
+                  <QrCode className="w-8 h-8 animate-pulse" />
+                </div>
+              )
             ) : (
-              <div className="w-16 h-16 flex items-center justify-center text-emerald-700">
-                <QrCode className="w-8 h-8 animate-pulse" />
+              <div className="flex justify-center items-center gap-[1.5px] h-12 px-1.5 py-1">
+                {[...Array(18)].map((_, i) => (
+                  <div
+                    key={i}
+                    className={`h-full bg-slate-900 ${
+                      i % 4 === 0 ? 'w-[2px]' : 'w-[1px]'
+                    }`}
+                  />
+                ))}
               </div>
             )}
-            <span className="text-[6.5px] font-bold text-emerald-800 font-mono tracking-wider">
-              SCAN PRESENSI
+            <span className="text-[6.5px] font-bold text-emerald-800 font-mono tracking-wider mt-0.5">
+              {student.barcode || student.id}
             </span>
           </div>
         </div>
 
         {/* Footer */}
-        <div className="bg-emerald-950 text-[7px] text-emerald-200 py-1 px-3 flex justify-between items-center">
-          <span>{SCHOOL_ASSETS.address}</span>
-          <span className="font-bold text-amber-300">VALIDASI RESMI SEKOLAH</span>
+        <div className="bg-emerald-900 text-[7px] text-emerald-100 py-1.5 px-3 flex justify-between items-center">
+          <span className="truncate pr-2">{schoolAddress}</span>
+          <span className="font-bold text-amber-300 shrink-0">AL MISHBAH • RESMI</span>
         </div>
       </div>
     );
   }
 
-  // Portrait Layout (Standard Lanyard / Badge format)
+  // Portrait Layout (Green Design + Logo Al Mishbah + Foto + Nama + Nomor Induk + Alamat, NO Parent Name)
   return (
-    <div className="w-[240px] rounded-2xl overflow-hidden shadow-lg border-2 border-emerald-700 bg-white relative flex flex-col justify-between print:shadow-none print:border-emerald-800 print:break-inside-avoid">
-      {/* Lanyard Hole Punch Slot Indicator (optional for printing) */}
-      <div className="h-2.5 bg-emerald-950/90 flex justify-center items-center">
-        <div className="w-8 h-1 rounded-full bg-slate-300/60" />
+    <div className="w-[244px] rounded-2xl overflow-hidden shadow-lg border-2 border-emerald-800 bg-gradient-to-b from-emerald-50 via-white to-green-50 relative flex flex-col justify-between print:shadow-none print:border-emerald-800 print:break-inside-avoid">
+      {/* Lanyard Hole Punch Strip */}
+      <div className="h-3 bg-emerald-950 flex justify-center items-center">
+        <div className="w-10 h-1 rounded-full bg-emerald-200/70" />
       </div>
 
       {/* Card Header */}
-      <div className="bg-gradient-to-r from-emerald-900 via-emerald-800 to-teal-900 p-2.5 text-white text-center relative flex items-center gap-2">
+      <div className="bg-gradient-to-r from-emerald-900 via-emerald-800 to-green-800 p-2.5 text-white flex items-center gap-2 border-b-2 border-emerald-400">
         <img
-          src={schoolProfile.logoUrl || SCHOOL_ASSETS.logo}
-          alt=""
-          className="w-9 h-9 rounded-full border-2 border-amber-300 object-cover bg-white shrink-0 shadow-xs"
+          src={logoSrc}
+          alt="Logo Al Mishbah"
+          className="w-9 h-9 rounded-full border-2 border-emerald-200 object-cover bg-white shrink-0 shadow-xs"
         />
         <div className="text-left flex-1 min-w-0">
-          <div className="text-[10px] font-black tracking-wide leading-tight text-amber-300">
-            {schoolProfile.name}
+          <div className="text-[10px] font-black tracking-wide leading-tight text-white truncate">
+            {schoolName.toUpperCase()}
           </div>
-          <div className="text-[7.5px] text-emerald-100 leading-tight">
-            KARTU TANDA PELAJAR & QR PRESENSI
+          <div className="text-[7px] font-bold text-emerald-200 leading-tight">
+            KARTU TANDA IDENTITAS SISWA
           </div>
-          <div className="text-[7px] text-emerald-200/80 truncate">
-            {schoolProfile.npsn}
+          <div className="text-[6.5px] text-emerald-100/80 truncate">
+            {schoolNpsn}
           </div>
         </div>
       </div>
 
       {/* Card Body */}
-      <div className="p-3 bg-gradient-to-b from-emerald-50/40 via-white to-amber-50/20 text-center flex flex-col items-center space-y-2">
-        {/* Photo with Badge */}
-        <div className="relative">
-          <img
-            src={student.photoUrl}
-            alt={student.name}
-            className="w-20 h-24 rounded-xl object-cover border-2 border-emerald-600 shadow-sm"
-          />
-          <div className="absolute -bottom-1 -right-1 bg-amber-500 text-white rounded-full p-0.5 shadow-xs">
-            <Sparkles className="w-2.5 h-2.5" />
-          </div>
-        </div>
+      <div className="p-3 text-center flex flex-col items-center space-y-2">
+        {/* Foto Siswa */}
+        <img
+          src={student.photoUrl}
+          alt={student.name}
+          className="w-20 h-24 rounded-xl object-cover border-2 border-emerald-700 bg-white shadow-sm"
+        />
 
-        {/* Name and class */}
-        <div className="w-full">
-          <h4 className="text-xs font-black text-slate-800 leading-tight line-clamp-2">
+        {/* Nama & Nomor Induk */}
+        <div className="w-full space-y-1">
+          <h4 className="text-xs font-black text-emerald-950 leading-tight line-clamp-2">
             {student.name}
           </h4>
-          <div className="flex items-center justify-center gap-1 mt-1">
-            <span className="text-[8px] font-bold px-2 py-0.5 rounded-md bg-emerald-100 text-emerald-800 uppercase">
+          <div className="bg-emerald-100 border border-emerald-300 rounded-lg px-2 py-1 space-y-0.5">
+            <div className="text-[8.5px] font-mono font-extrabold text-emerald-950">
               {student.className}
-            </span>
-            <span className="text-[8px] font-mono font-bold text-slate-600">
-              {student.id}
-            </span>
+            </div>
+            <div className="text-[7.5px] font-semibold text-emerald-800">
+              Nomor Induk: {student.nisn}
+            </div>
           </div>
         </div>
 
-        {/* QR Code Section */}
-        {(displayMode === 'qr_and_barcode' || displayMode === 'qr_only') && (
-          <div className="p-1.5 bg-white rounded-xl border border-emerald-200 shadow-2xs flex flex-col items-center">
-            {qrDataUrl ? (
-              <img
-                src={qrDataUrl}
-                alt={`QR Code ${student.name}`}
-                className="w-24 h-24 object-contain"
-              />
-            ) : (
-              <div className="w-24 h-24 flex items-center justify-center text-emerald-700">
-                <QrCode className="w-10 h-10 animate-pulse" />
-              </div>
-            )}
-            <span className="text-[7px] font-bold text-emerald-800 font-mono tracking-wider mt-0.5">
-              SCAN PRESENSI CEPAT
-            </span>
+        {/* Alamat Siswa (Tanpa Nama Orang Tua) */}
+        <div className="w-full bg-white p-2 rounded-xl border border-emerald-200 text-center space-y-0.5 shadow-2xs">
+          <div className="text-[7px] font-extrabold uppercase tracking-wider text-emerald-700 flex items-center justify-center gap-1">
+            <MapPin className="w-2.5 h-2.5" /> Alamat Siswa
           </div>
-        )}
+          <div className="text-[8px] text-slate-700 leading-snug line-clamp-2">
+            {student.address || '-'}
+          </div>
+        </div>
 
-        {/* 1D Barcode Graphic (if mode allows) */}
-        {(displayMode === 'qr_and_barcode' || displayMode === 'barcode_only') && (
-          <div className="w-full pt-1 border-t border-dashed border-emerald-200">
-            <div className="flex justify-center items-center gap-[1.5px] h-6 px-2 bg-white py-0.5 rounded border border-slate-200">
-              {[...Array(32)].map((_, i) => (
-                <div
-                  key={i}
-                  className={`h-full bg-slate-900 ${
-                    i % 6 === 0 ? 'w-[2.5px]' : i % 3 === 0 ? 'w-[1.5px]' : 'w-[1px]'
-                  }`}
+        {/* QR Code & Barcode Section */}
+        <div className="w-full p-1.5 bg-white rounded-xl border border-emerald-200 shadow-2xs flex items-center justify-center gap-2.5">
+          {(displayMode === 'qr_and_barcode' || displayMode === 'qr_only') && (
+            <div className="shrink-0">
+              {qrDataUrl ? (
+                <img
+                  src={qrDataUrl}
+                  alt={`QR Code ${student.name}`}
+                  className="w-16 h-16 object-contain"
                 />
-              ))}
+              ) : (
+                <div className="w-16 h-16 flex items-center justify-center text-emerald-700">
+                  <QrCode className="w-8 h-8 animate-pulse" />
+                </div>
+              )}
             </div>
-            <div className="font-mono text-[8px] font-bold tracking-widest text-slate-800 mt-0.5">
-              * {student.barcode} *
-            </div>
-          </div>
-        )}
+          )}
 
-        {/* Details / Emergency info */}
-        {showEmergencyContact && (
-          <div className="w-full text-left bg-slate-50 p-1.5 rounded-lg border border-slate-200 text-[7.5px] text-slate-600 space-y-0.5">
-            <div className="truncate">Wali: <strong>{student.parentName}</strong></div>
-            <div className="truncate flex items-center gap-1">
-              <Phone className="w-2 h-2 text-emerald-600" />
-              <span>{student.parentPhone}</span>
+          {(displayMode === 'qr_and_barcode' || displayMode === 'barcode_only') && (
+            <div className="flex-1 min-w-0 flex flex-col items-center">
+              <div className="flex justify-center items-center gap-[1.5px] h-6 px-1.5 bg-white py-0.5 rounded border border-slate-200 w-full">
+                {[...Array(20)].map((_, i) => (
+                  <div
+                    key={i}
+                    className={`h-full bg-slate-900 ${
+                      i % 5 === 0 ? 'w-[2px]' : i % 2 === 0 ? 'w-[1.5px]' : 'w-[1px]'
+                    }`}
+                  />
+                ))}
+              </div>
+              <div className="font-mono text-[7.5px] font-bold tracking-wider text-emerald-900 mt-1 truncate">
+                {student.barcode || student.id}
+              </div>
+              <span className="text-[6.5px] font-bold text-emerald-700 tracking-wider">
+                SCAN PRESENSI
+              </span>
             </div>
-            <div className="truncate text-emerald-800 font-semibold">
-              {student.halaqohGroup}
-            </div>
-          </div>
-        )}
+          )}
+        </div>
       </div>
 
       {/* Card Footer */}
-      <div className="bg-emerald-900 text-[7px] text-emerald-100 py-1 px-2.5 flex justify-between items-center">
-        <span>Telp: {SCHOOL_ASSETS.phone.split('/')[0]}</span>
+      <div className="bg-emerald-900 text-[7px] text-emerald-100 py-1.5 px-2.5 flex justify-between items-center">
+        <span>{SCHOOL_ASSETS.phone.split('/')[0].trim()}</span>
         <span className="font-bold text-amber-300">GENERASI QUR'ANI</span>
       </div>
     </div>
